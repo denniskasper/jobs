@@ -9,8 +9,8 @@ import { baseForRun } from './branch-check.ts';
 // commits on `sandcastle/work`. A person reviews that branch, fast-forwards `main` to it and
 // pushes. Pushing `main` deploys, so the agent never pushes.
 // Run this from the repository root with: pnpm --dir .sandcastle sandcastle
-// (after `pnpm --dir .sandcastle install` and `pnpm --dir .sandcastle build-image` once, and the
-// image again after any change to the Dockerfile)
+// (after `pnpm --dir .sandcastle install` once; the run builds the sandbox's image first, since the
+// machine's Docker cleanup can delete it between runs)
 
 // This folder, and the repository it belongs to. Worked out rather than written down, so the
 // runner works in any clone.

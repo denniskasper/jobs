@@ -9,8 +9,7 @@ nothing outside it reads it, and the app's image leaves it out.
 From the repository root:
 
 1. `pnpm --dir .sandcastle install`
-2. `pnpm --dir .sandcastle build-image`. Run it again after any change to the `Dockerfile`.
-3. `cp .sandcastle/.env.example .sandcastle/.env` and fill it in: a Claude token from
+2. `cp .sandcastle/.env.example .sandcastle/.env` and fill it in: a Claude token from
    `claude setup-token`, and a fine-grained GitHub token for this repository only, with Issues read
    and write.
 
@@ -19,6 +18,9 @@ From the repository root:
 ```
 pnpm --dir .sandcastle sandcastle
 ```
+
+It builds the sandbox's image first, which takes seconds when nothing changed: the machine's Docker
+cleanup can delete the image between runs.
 
 The agent takes the `ready-for-agent` tickets whose blockers are closed, or already done on the
 branch, one per iteration, up to six. It commits each one to `sandcastle/work` with `Closes #N`,

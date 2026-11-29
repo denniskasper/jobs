@@ -5,7 +5,7 @@
   "description": "Runs Sandcastle agents against this repository. The only Node in it, kept in this folder.",
   "packageManager": "pnpm@12.15.0",
   "scripts": {
-    "sandcastle": "tsx main.ts",
+    "sandcastle": "pnpm build-image && tsx main.ts",
     "build-image": "docker build --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) -t sandcastle:jobs ."
   },
   "dependencies": {

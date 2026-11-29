@@ -49,6 +49,9 @@ files = ["src", "tests"]
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
+# Throwaway code on a prototype branch, never on main: the tests and the personal data guard still
+# read it, the lint does not.
+extend-exclude = ["prototypes"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

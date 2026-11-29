@@ -76,7 +76,9 @@ _Avoid_: job, offering, vacancy, position, Stelle, lead, opportunity
 **Application**:
 A folder, its Documents and a status history, representing one pursuit of one employer. It holds at
 most one Posting: created at the Pursue Gate it holds the Posting that was ticked, created by hand
-it holds the Posting brought in with it, and an unsolicited approach written by hand has none. This is what the dashboard lists.
+it holds the Posting brought in with it, and an unsolicited approach written by hand has none. It has
+a language, German or English: proposed from its Posting, the applicant's to change, and what its
+Letter and its Tailored resume are next written in. This is what the dashboard lists.
 _Avoid_: bewerbung, submission, case
 
 **Packet**:
@@ -142,6 +144,18 @@ and what they never claim. Written by hand, one for all Letters, and read by the
 is asked.
 _Avoid_: profile, which is a shared Document and also what relevance is scored against; persona,
 style guide, prompt
+
+**Master resume**:
+Everything true about the applicant that may be said, written by hand. There is one, in German and
+in English, and neither language is the original: where the two disagree, that is a fault. What may
+not be said is not in it, and why stands beside it as a note no model reads and nothing prints.
+_Avoid_: masters, as if each language were its own; resume alone, which is the Document that is
+sent; CV, base resume
+
+**Tailored resume**:
+The resume made from the Master resume for one Application, in that Application's language: it
+selects and rephrases, and says nothing the Master resume does not hold.
+_Avoid_: custom resume, resume version
 
 **Manifest**:
 The record written at the moment of Submission, mapping every filename in the Packet to the hash of

@@ -86,10 +86,12 @@ The exact set of files sent in one go: an Application's Documents in one of four
 time a Packet is built — everything in one PDF; the Letter and the rest; the Letter, the resume and
 the rest; or one file per Document. The default is the Letter, the resume and the rest, as most portals
 want it. Merged files follow the order the Documents have on the Application, the Letter first and
-the resume next. Building one writes its files into the Application's folder, named in German after
+the resume next. The resume is the Tailored resume when the Application has one, otherwise the
+Document it holds whose name says so. Building one writes its files into the Application's folder, named in German after
 the applicant's surname (`<Surname>_Anschreiben.pdf`, `_Lebenslauf.pdf`, `_Anlagen.pdf`, or
 `_Bewerbung.pdf` for everything in one), and building again replaces them. It can be built only
-while its Application is `todo`, has a Letter, and has no Revision waiting and no answer under way.
+while its Application is `todo`, has a Letter, and has no Revision waiting and no answer under way,
+nor anything proposed for its Tailored resume still to be decided.
 Packet shape is a property of the receiving channel, not of the Application: one
 portal wants three separate uploads, another wants a single merged PDF.
 _Avoid_: bundle, attachment set, documents
@@ -109,9 +111,11 @@ One file belonging to an Application. Shared Documents (resume, each Zeugnis, ea
 profile, photo) are stored once by content hash and referenced, one file each, and can be added to
 or removed from any Application that has not been sent. A Document is a PDF or an image (JPG,
 PNG), which a merged PDF takes as a page of its own; anything else is refused. Until its Freeze an Application follows the
-newest version of each shared Document it holds. Documents unique to an Application (its Letter, a
-resume tailored for that employer, a form the employer sent) are stored in its folder. An
-Application's Documents are what it sends: there is no second choice per Packet.
+newest version of each shared Document it holds. Documents unique to an Application (its Letter, its
+Tailored resume, a resume made elsewhere and brought in, a form the employer sent) are stored in its
+folder. The Letter and the Tailored resume are written in the engine and printed when a Packet is
+built; they are not among the Documents an Application holds by name, and have no place in their
+order. An Application's Documents are what it sends: there is no second choice per Packet.
 _Avoid_: file, attachment, asset
 
 **Letter**:
@@ -154,8 +158,13 @@ sent; CV, base resume
 
 **Tailored resume**:
 The resume made from the Master resume for one Application, in that Application's language: it
-selects and rephrases, and says nothing the Master resume does not hold.
-_Avoid_: custom resume, resume version
+selects and rephrases, and says nothing the Master resume does not hold. An Application has at most
+one, made only on the applicant's asking, and it is then the resume the Application sends: any other
+resume the Application held leaves it when the first one is accepted. Without one an Application
+sends the resume it holds, as before. It can be changed or *discarded* only while its Application is
+`todo`; discarding brings no other resume back.
+_Avoid_: custom resume, resume version; for a resume made elsewhere and brought in, which is a
+Document like any other
 
 **Manifest**:
 The record written at the moment of Submission, mapping every filename in the Packet to the hash of
@@ -195,7 +204,7 @@ _Avoid_: approval, sign-off, confirm
 
 **Deletion**:
 Removing an Application that was never sent, because it should not have existed: its folder, Posting,
-Letter, Conversation and notes go, in one commit. A pursued Posting it held is dismissed. Only ever
+Letter, Tailored resume, Conversation and notes go, in one commit. A pursued Posting it held is dismissed. Only ever
 asked for by a human, and only once the human has seen what goes.
 _Avoid_: archive, close, withdraw (that is `closed`), discard
 

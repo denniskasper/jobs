@@ -11,6 +11,10 @@ from typing import Any
 
 import yaml
 
+# The same as `safe_load`, read by libyaml where PyYAML was built with it, which its wheels are: a
+# page may read every kept Posting, and the reader written in Python takes many times as long.
+_LOADER: type[yaml.SafeLoader] = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 _GERMAN_LETTERS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 
 
@@ -90,7 +94,7 @@ def load(path: Path) -> dict[Any, Any]:
 
 def parse(text: str, name: str) -> dict[Any, Any]:
     try:
-        record = yaml.safe_load(text)
+        record = yaml.load(text, Loader=_LOADER)
     except yaml.YAMLError as error:
         raise Malformed(f"{name} is not valid YAML: {_yaml_error_location(error)}") from error
     if not isinstance(record, dict):

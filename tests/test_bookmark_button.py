@@ -5,11 +5,17 @@ address and selection, in the real browser.
 Every page, title and Posting here is invented.
 """
 
+import re
+from base64 import b64decode
+from html import unescape
+from pathlib import Path
 from urllib.parse import unquote
 
 from playwright.sync_api import Dialog, Page, expect
 
 from test_bringing_in import LINK
+
+PUBLIC = Path(__file__).resolve().parent.parent / "frontend" / "public"
 
 TITLE = "Simulation Engineer at Nordwind Robotics | Stellenwerk"
 POSTING_PAGE = f"""\
@@ -41,6 +47,21 @@ def test_the_page_that_creates_an_application_carries_the_button_and_how_to_keep
     origin = page.evaluate("location.origin")
     assert f'"{origin}/applications/new"' in unquote(button)
     expect(page.get_by_text("bookmarks bar")).to_be_visible()
+
+
+def test_the_button_is_downloaded_with_the_apps_icon_as_a_file_of_bookmarks(page: Page) -> None:
+    button = bookmark(page)
+
+    with page.expect_download() as downloading:
+        page.get_by_role("button", name="Download with icon").click()
+
+    assert downloading.value.suggested_filename == "bring-in-bookmark.html"
+    kept = downloading.value.path().read_text(encoding="utf-8")
+    assert kept.startswith("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
+    found = re.search(r'<A HREF="([^"]*)" ICON="data:image/png;base64,([^"]*)">Bring in</A>', kept)
+    assert found is not None
+    assert unescape(found[1]) == button
+    assert b64decode(found[2]) == (PUBLIC / "static" / "icon-192.png").read_bytes()
 
 
 def press(page: Page, button: str) -> None:

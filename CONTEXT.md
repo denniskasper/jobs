@@ -82,18 +82,19 @@ Letter and its Tailored resume are next written in. This is what the dashboard l
 _Avoid_: bewerbung, submission, case
 
 **Packet**:
-The exact set of files sent in one go: an Application's Documents in one of four shapes, chosen each
+The exact set of files sent in one go: an Application's Documents in one of five shapes, chosen each
 time a Packet is built — everything in one PDF; the Letter and the rest; the Letter, the resume and
-the rest; or one file per Document. The default is the Letter, the resume and the rest, as most portals
+the rest; the resume, and the Letter with the rest; or one file per Document. The default is the Letter, the resume and the rest, as most portals
 want it. Merged files follow the order the Documents have on the Application, the Letter first and
-the resume next. The resume is the Tailored resume when the Application has one, otherwise the
+the resume next where it has no file of its own. The resume is the Tailored resume when the Application has one, otherwise the
 Document it holds whose name says so. Building one writes its files into the Application's folder, named in German after
 the applicant's surname (`<Surname>_Anschreiben.pdf`, `_Lebenslauf.pdf`, `_Anlagen.pdf`, or
 `_Bewerbung.pdf` for everything in one), and building again replaces them. It can be built only
 while its Application is `todo`, has a Letter, and has no Revision waiting and no answer under way,
 nor anything proposed for its Tailored resume still to be decided.
 Packet shape is a property of the receiving channel, not of the Application: one
-portal wants three separate uploads, another wants a single merged PDF.
+portal wants three separate uploads, another the resume and one file of everything else, another a
+single merged PDF.
 _Avoid_: bundle, attachment set, documents
 
 **Submission**:

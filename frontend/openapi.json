@@ -4819,6 +4819,7 @@
           "everything",
           "letter-and-rest",
           "letter-resume-and-rest",
+          "resume-and-rest",
           "each"
         ],
         "title": "Shape",

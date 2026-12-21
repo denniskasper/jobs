@@ -6,13 +6,28 @@ function citable(node: Node): Element | null {
   return element?.closest('[data-citable]') ?? null
 }
 
+/** Whether a selection that began in `within` goes on past it only to where the next text begins.
+ * That is how a browser selects a whole paragraph on the third click. */
+function endsWith(within: Element, range: Range): boolean {
+  const past = document.createRange()
+  past.selectNodeContents(within)
+  past.collapse(false)
+  if (past.comparePoint(range.endContainer, range.endOffset) <= 0) return false
+  past.setEnd(range.endContainer, range.endOffset)
+  return !past.toString().trim()
+}
+
 /** What is selected, when it lies within one passage of the Letter, the Posting or an answer. */
 function selected(): { range: Range; text: string } | null {
   const selection = getSelection()
   if (!selection?.rangeCount || selection.isCollapsed) return null
-  const range = selection.getRangeAt(0)
+  const range = selection.getRangeAt(0).cloneRange()
   const within = citable(range.startContainer)
-  if (!within || within !== citable(range.endContainer)) return null
+  if (!within) return null
+  if (within !== citable(range.endContainer)) {
+    if (!endsWith(within, range)) return null
+    range.setEnd(within, within.childNodes.length)
+  }
   const text = selection.toString().trim()
   return text ? { range, text } : null
 }

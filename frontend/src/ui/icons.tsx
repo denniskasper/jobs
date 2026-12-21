@@ -1,11 +1,16 @@
 import type { ReactNode } from 'react'
 
-function Drawn({ children }: { children: ReactNode }) {
+import { classes } from './classes'
+
+function Drawn({ children, small }: { children: ReactNode; small?: boolean }) {
   return (
     <svg
       viewBox="0 0 24 24"
       aria-hidden="true"
-      className="size-[22px] flex-none fill-none stroke-current stroke-[1.6]"
+      className={classes(
+        'flex-none fill-none stroke-current',
+        small ? 'size-4 stroke-2' : 'size-[22px] stroke-[1.6]',
+      )}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -42,5 +47,21 @@ export const SourcesIcon = () => (
 export const DocumentsIcon = () => (
   <Drawn>
     <path d="m19.5 11.5-7.8 7.8a4.6 4.6 0 0 1-6.5-6.5l8.4-8.4a3 3 0 0 1 4.3 4.3l-8.3 8.3a1.5 1.5 0 0 1-2.1-2.1l7.1-7.1" />
+  </Drawn>
+)
+
+/** Quotation marks: a passage from elsewhere, on a line of text. */
+export const QuoteIcon = () => (
+  <span className="mt-[3px]">
+    <Drawn small>
+      <path d="M10 7H4v6h6zM10 13c0 3-1.5 4.5-4 5M20 7h-6v6h6zM20 13c0 3-1.5 4.5-4 5" />
+    </Drawn>
+  </span>
+)
+
+/** A cross: takes away what it stands beside. */
+export const CloseIcon = () => (
+  <Drawn small>
+    <path d="m6 6 12 12M18 6 6 18" />
   </Drawn>
 )

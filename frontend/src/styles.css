@@ -112,6 +112,12 @@ html[data-theme='dark'] {
   html {
     -webkit-text-size-adjust: 100%;
     background: var(--ground);
+
+    /* The scrollbar's room is held free on a short page too, so that no page stands beside where
+       the last one stood. A phone has no room to give, and lays its bar over the page. */
+    @variant wide {
+      scrollbar-gutter: stable;
+    }
   }
 
   body {

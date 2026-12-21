@@ -19,7 +19,7 @@ export function Shell() {
     void client.invalidateQueries({ queryKey: getShellQueryKey() })
   }, [client, at])
   return (
-    <div className="group isolate flex min-h-dvh flex-col">
+    <div className="isolate flex min-h-dvh flex-col">
       {shell?.development && (
         <div
           role="note"
@@ -28,7 +28,7 @@ export function Shell() {
           Development server. Not the real job search.
         </div>
       )}
-      <div className="mx-auto w-full max-w-[1240px] flex-1 px-4 pb-10 group-has-data-wide:max-w-[1560px] wide:px-10">
+      <div className="mx-auto w-full max-w-[1560px] flex-1 px-4 pb-10 wide:px-10">
         <header className="flex items-center justify-between gap-8 pt-4 pb-6 wide:mb-12 wide:border-b wide:border-hair wide:pt-0 wide:pb-0">
           <span className="font-label font-semibold">Job search</span>
           <nav
@@ -87,7 +87,7 @@ export function Shell() {
         )}
         <Outlet />
       </div>
-      <footer className="mx-auto w-full max-w-[1240px] px-4 group-has-data-wide:max-w-[1560px] pb-[calc(76px+env(safe-area-inset-bottom,0px))] text-right wide:px-10 wide:pb-8">
+      <footer className="mx-auto w-full max-w-[1560px] px-4 pb-[calc(76px+env(safe-area-inset-bottom,0px))] text-right wide:px-10 wide:pb-8">
         <span className="figures text-small text-ink-3">{shell && `v${shell.version}`}</span>
       </footer>
     </div>

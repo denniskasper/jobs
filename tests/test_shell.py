@@ -65,6 +65,27 @@ def test_the_page_one_is_on_is_marked_among_the_pages(
     expect(page).to_have_title("Documents · Job search")
 
 
+def test_every_page_is_as_wide_as_the_others(
+    browser: Browser, dashboard: TestClient, write_application: WriteApplication
+) -> None:
+    write_application("anker/2026-09-02-naval-architect", "company: Anker\nrole: Naval Architect\n"
+                      "date: 2026-09-02\nstatus: todo\n")  # fmt: skip
+    # Wider than any page grows, so that what a page allows itself shows.
+    with opened_in(browser, dashboard.app, 1920, 900) as window:
+        frames = set()
+        for address in (*PAGES, "/applications/anker/2026-09-02-naval-architect"):
+            window.goto(address)
+            expect(window.get_by_role("main").get_by_role("heading", level=1)).to_be_visible()
+            box = window.get_by_role("banner").bounding_box()
+            assert box is not None
+            frames.add((box["x"], box["width"]))
+        # Nor does the bar a long page scrolls by push it aside: its room is kept on every page.
+        gutter = window.evaluate("getComputedStyle(document.documentElement).scrollbarGutter")
+
+    assert len(frames) == 1
+    assert gutter == "stable"
+
+
 def test_new_proposals_are_counted_on_their_tab_until_the_list_was_shown(
     page: Page, data_dir: Path
 ) -> None:

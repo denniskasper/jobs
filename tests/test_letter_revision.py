@@ -214,6 +214,24 @@ def test_the_prompt_holds_the_letter_to_one_page(
     assert "250 words" in prompt
 
 
+def test_the_prompt_has_the_applicant_called_du_and_the_employer_not(
+    dashboard: TestClient,
+    data_dir: Path,
+    write_application: WriteApplication,
+    model: ScriptedModel,
+) -> None:
+    write_application(FOLDER, RECORD)
+    write_brief(data_dir)
+    model.answers.append(ANSWER)
+    ask_for_a_first_version(dashboard)
+
+    fetch_next_answer(dashboard)
+
+    (prompt,) = model.asked
+    assert "calls the applicant du, never Sie" in prompt
+    assert "the Letter addresses the employer as formally" in prompt
+
+
 def test_the_prompt_carries_neither_the_employers_address_nor_a_date(
     dashboard: TestClient,
     data_dir: Path,

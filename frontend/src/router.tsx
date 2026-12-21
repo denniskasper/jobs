@@ -16,6 +16,7 @@ import {
   getSourcesQueryOptions,
 } from './api/generated'
 import type { NotDone } from './api/request'
+import { textBehind } from './lib/bookmark'
 import { inFolder } from './lib/folder'
 import { textIn } from './lib/search'
 import { ApplicationPage } from './pages/application/page'
@@ -51,7 +52,7 @@ const dashboard = createRoute({
 })
 
 // As the bookmark button and a phone's share sheet write them.
-const handedIn = textIn('title', 'company', 'role', 'link', 'deadline', 'text', 'cut')
+const handedIn = textIn('title', 'company', 'role', 'link', 'deadline', 'text')
 
 /** The fields that hold something, so that they can be laid over others. */
 function given(fields: Record<string, string | undefined>): Record<string, string> {
@@ -79,13 +80,17 @@ const newApplication = createRoute({
       (filledIn) => ({ filledIn, notFilledIn: null }),
       (notFilledIn: NotDone) => ({ filledIn: { ...nothing, ...given(fields) }, notFilledIn }),
     )
+    // Too long to ask the service about, and nothing is guessed from it. Read off the browser,
+    // since the router's own copy is decoded already.
+    const selected = textBehind(window.location.hash)
+    if (selected !== undefined) filled.filledIn.text = selected
     const { holder } = filled.filledIn
     if (holder) {
       throw redirect({
         to: '/applications/$company/$name',
         params: inFolder(holder.folder),
         search: { again: '1' },
-        state: { text: holder.text },
+        state: { text: selected ?? holder.text },
         replace: true,
       })
     }

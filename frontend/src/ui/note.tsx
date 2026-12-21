@@ -1,7 +1,6 @@
-import { type ReactNode, useEffect, useRef } from 'react'
+import type { ReactNode } from 'react'
 
 import type { Unreadable } from '../api/generated'
-import type { NotDone } from '../api/request'
 import { classes } from './classes'
 
 /** What the page says about itself. */
@@ -31,22 +30,6 @@ export function Alert({ children, className }: { children: ReactNode; className?
       )}
     >
       {children}
-    </div>
-  )
-}
-
-/** Why what was asked for was not done, brought into view when it is not. */
-export function Refused({ what = 'Not done.', why }: { what?: string; why: NotDone | null }) {
-  const here = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (why) here.current?.scrollIntoView({ block: 'nearest' })
-  }, [why])
-  if (!why) return null
-  return (
-    <div ref={here} className="scroll-my-24">
-      <Alert>
-        <strong>{what}</strong> {why.message}
-      </Alert>
     </div>
   )
 }

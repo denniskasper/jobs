@@ -1,7 +1,8 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect } from 'react'
 
-import { useShell } from '../api/generated'
+import { getShellQueryKey, useShell } from '../api/generated'
 import { Mark } from '../ui/badge'
 import { classes } from '../ui/classes'
 import { ApplicationsIcon, DocumentsIcon, ProposalsIcon, SourcesIcon } from '../ui/icons'
@@ -11,6 +12,12 @@ import { Alert } from '../ui/note'
  * thumb is, and along the top of a wider screen; and what is to be known wherever one is. */
 export function Shell() {
   const { data: shell } = useShell()
+  const at = useLocation({ select: ({ pathname }) => pathname })
+  const client = useQueryClient()
+  // What is around the pages is as fresh as each of them: polls and pushes go on by themselves.
+  useEffect(() => {
+    void client.invalidateQueries({ queryKey: getShellQueryKey() })
+  }, [client, at])
   return (
     <div className="group isolate flex min-h-dvh flex-col">
       {shell?.development && (

@@ -2,17 +2,17 @@ import type { FormEvent, RefObject } from 'react'
 
 import {
   type MessageAnswer,
-  getApplicationQueryKey,
   sayAboutLetter,
   sendAgain,
 } from '../../api/generated'
-import { useChange } from '../../lib/query'
 import { capitalised } from '../../lib/words'
 import { Button, Turning } from '../../ui/button'
 import { classes } from '../../ui/classes'
 import { Textarea } from '../../ui/field'
-import { Alert, Note, Refused } from '../../ui/note'
+import { Alert, Note } from '../../ui/note'
 import { isAnswer } from './new-answers'
+import { Refused } from '../../ui/refusal'
+import { useApplicationChange } from './change'
 import { Part, type PartProps } from './page'
 
 interface Writing {
@@ -67,6 +67,7 @@ export function Conversation({ held, at, newSince, message }: Props) {
           {!read_only && <SendAgain at={at} held={held} />}
         </>
       )}
+      <Refused />
       {message && <Say held={held} at={at} message={message} />}
     </Part>
   )
@@ -99,12 +100,9 @@ function Message({ message, isNew }: { message: MessageAnswer; isNew: boolean })
 }
 
 function SendAgain({ at }: PartProps) {
-  const sending = useChange(() => sendAgain(at.company, at.name), {
-    page: getApplicationQueryKey(at.company, at.name),
-  })
+  const sending = useApplicationChange(at, () => sendAgain(at.company, at.name))
   return (
     <>
-      <Refused why={sending.error} />
       <Button busy={sending.isPending && 'Sending…'} onClick={() => sending.mutate()}>
         Send again
       </Button>
@@ -113,8 +111,7 @@ function SendAgain({ at }: PartProps) {
 }
 
 function Say({ held, at, message: { box, text, onChange } }: PartProps & { message: Writing }) {
-  const sending = useChange(() => sayAboutLetter(at.company, at.name, { message: text }), {
-    page: getApplicationQueryKey(at.company, at.name),
+  const sending = useApplicationChange(at, () => sayAboutLetter(at.company, at.name, { message: text }), {
     onDone: () => onChange(''),
   })
 
@@ -125,7 +122,6 @@ function Say({ held, at, message: { box, text, onChange } }: PartProps & { messa
 
   return (
     <form onSubmit={submit} className="space-y-4 pt-2">
-      <Refused why={sending.error} />
       <Textarea
         ref={box}
         id="message"

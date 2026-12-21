@@ -7,16 +7,16 @@ import {
   acceptRevision,
   askForLetter,
   editLetter,
-  getApplicationQueryKey,
   rejectRevision,
 } from '../../api/generated'
 import { fileOf } from '../../lib/folder'
-import { useChange } from '../../lib/query'
 import { Button } from '../../ui/button'
 import { classes } from '../../ui/classes'
 import { Disclosure } from '../../ui/disclosure'
 import { Textarea } from '../../ui/field'
-import { Alert, Note, Refused, Status } from '../../ui/note'
+import { Alert, Note, Status } from '../../ui/note'
+import { Refused } from '../../ui/refusal'
+import { useApplicationChange } from './change'
 import { Part, type PartProps } from './page'
 
 interface Props extends PartProps {
@@ -39,6 +39,7 @@ export function Letter({ held, at, previewed }: Props) {
       ) : (
         <NoneYet held={held} at={at} />
       )}
+      <Refused />
       {takes_text && (
         <Status>
           The Posting has no text, so a Letter is written without it.{' '}
@@ -53,7 +54,7 @@ export function Letter({ held, at, previewed }: Props) {
       ) : (
         letter.missing.map((sentence) => <Status key={sentence}>{sentence}</Status>)
       )}
-      {!letter.read_only && !letter.problem && <ByHand held={held} at={at} />}
+      {!letter.read_only && <ByHand held={held} at={at} />}
     </Part>
   )
 }
@@ -126,13 +127,10 @@ function AsItStands({ held }: { held: Held }) {
 }
 
 function NoneYet({ held: { letter }, at }: PartProps) {
-  const asking = useChange(() => askForLetter(at.company, at.name), {
-    page: getApplicationQueryKey(at.company, at.name),
-  })
+  const asking = useApplicationChange(at, () => askForLetter(at.company, at.name))
   return (
     <>
       <Note>There is no Letter yet.</Note>
-      <Refused why={asking.error} />
       {letter.first_version_can_be_asked_for && (
         <Button busy={asking.isPending && 'Asking…'} onClick={() => asking.mutate()}>
           Ask for a first version
@@ -144,9 +142,8 @@ function NoneYet({ held: { letter }, at }: PartProps) {
 
 function Revision({ held, at, previewed }: Props) {
   const { letter, no_letter_printer } = held
-  const page = getApplicationQueryKey(at.company, at.name)
-  const accepting = useChange(() => acceptRevision(at.company, at.name), { page })
-  const rejecting = useChange(() => rejectRevision(at.company, at.name), { page })
+  const accepting = useApplicationChange(at, () => acceptRevision(at.company, at.name))
+  const rejecting = useApplicationChange(at, () => rejectRevision(at.company, at.name))
   const deciding = accepting.isPending || rejecting.isPending
   return (
     <>
@@ -166,7 +163,6 @@ function Revision({ held, at, previewed }: Props) {
           )}
         </>
       )}
-      <Refused why={accepting.error ?? rejecting.error} />
       {!letter.read_only && (
         <div className="flex gap-2.5 *:flex-1 wide:*:flex-none">
           <Button
@@ -296,12 +292,14 @@ function Difference({ paragraphs, decided }: { paragraphs: SpanAnswer[][]; decid
 
 function ByHand({ held: { letter }, at }: PartProps) {
   const [open, setOpen] = useState(false)
-  const [edited, setEdited] = useState<string | null>(null)
+  const [typed, setTyped] = useState<{ over: string; text: string } | null>(null)
+  // What was typed over a Letter that is another by now is done with, so that it is never saved
+  // over that one. While the Letter cannot be read, it is all there is.
+  const edited = typed && (letter.problem || typed.over === letter.letter) ? typed.text : null
   const body = edited ?? letter.letter
-  const saving = useChange(() => editLetter(at.company, at.name, { body }), {
-    page: getApplicationQueryKey(at.company, at.name),
+  const saving = useApplicationChange(at, () => editLetter(at.company, at.name, { body }), {
     onDone: () => {
-      setEdited(null)
+      setTyped(null)
       setOpen(false)
     },
   })
@@ -311,6 +309,7 @@ function ByHand({ held: { letter }, at }: PartProps) {
     saving.mutate()
   }
 
+  if (letter.problem && edited === null) return null
   return (
     <Disclosure
       label="Edit by hand"
@@ -319,14 +318,16 @@ function ByHand({ held: { letter }, at }: PartProps) {
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <form onSubmit={submit} className="space-y-4">
-        <Refused why={saving.error} />
         <Textarea
           id="body"
           label="The body, as Markdown"
           lines={12}
           autoComplete="off"
           value={body}
-          onChange={(event) => setEdited(event.target.value)}
+          onChange={(event) => {
+            const over = typed && letter.problem ? typed.over : letter.letter
+            setTyped({ over, text: event.target.value })
+          }}
           note="Saved as you wrote it, with no difference to accept. A Revision that waits when you save is dropped."
         />
         <Button type="submit" busy={saving.isPending && 'Saving…'}>

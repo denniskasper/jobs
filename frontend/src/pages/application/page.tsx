@@ -15,6 +15,7 @@ import { Badge, STATUS } from '../../ui/badge'
 import { ButtonLink } from '../../ui/button'
 import { Note } from '../../ui/note'
 import { Heading, Page } from '../../ui/page'
+import { Refusing } from '../../ui/refusal'
 import { Loaded } from '../loaded'
 import { Cite } from './cite'
 import { Conversation } from './conversation'
@@ -150,7 +151,7 @@ export function Part({ id, title, children }: SectionProps) {
       <Heading id={`${id}-title`} className="border-b border-hair pb-1.5">
         {title}
       </Heading>
-      {children}
+      <Refusing>{children}</Refusing>
     </section>
   )
 }

@@ -4,6 +4,8 @@ export class NotDone extends Error {
     message: string,
     /** The answer's status, 0 when there was no answer. */
     readonly status: number,
+    /** Whether it was carried out all the same, and only not committed. */
+    readonly written = false,
   ) {
     super(message)
     this.name = 'NotDone'
@@ -24,13 +26,14 @@ export async function request<T>(url: string, options?: RequestInit): Promise<T>
   }
   if (response.status === 204) return undefined as T
   const answered: unknown = await response.json().catch(() => null)
-  if (!response.ok) throw new NotDone(whyOf(answered, response.status), response.status)
+  if (!response.ok) throw notDone(answered, response.status)
   return answered as T
 }
 
-function whyOf(answered: unknown, status: number): string {
+function notDone(answered: unknown, status: number): NotDone {
   if (answered !== null && typeof answered === 'object' && 'detail' in answered) {
-    return String(answered.detail)
+    // An error the service has words for is that of a change it wrote and could not commit.
+    return new NotDone(String(answered.detail), status, status === 500)
   }
-  return `The service answered with an error (${status}).`
+  return new NotDone(`The service answered with an error (${status}).`, status)
 }

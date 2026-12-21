@@ -1,13 +1,14 @@
 import { type FormEvent, useState } from 'react'
 
-import { buildPacket, getApplicationQueryKey, markSent } from '../../api/generated'
+import { buildPacket, markSent } from '../../api/generated'
 import { fileOf } from '../../lib/folder'
-import { useChange } from '../../lib/query'
 import { minute } from '../../lib/words'
 import { STATUS } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Choice, Input } from '../../ui/field'
-import { Alert, Note, Refused, Status } from '../../ui/note'
+import { Alert, Note, Status } from '../../ui/note'
+import { Refused } from '../../ui/refusal'
+import { useApplicationChange } from './change'
 import { Part, type PartProps } from './page'
 
 /** The files that go out, once they are built. */
@@ -15,6 +16,7 @@ export function Packet({ held, at }: PartProps) {
   const { folder, packet, status, no_packet_printer } = held
   return (
     <Part id="packet" title="Packet">
+      <Refused />
       {packet.length === 0 ? (
         <Note>No Packet has been built.</Note>
       ) : (
@@ -44,8 +46,8 @@ export function Packet({ held, at }: PartProps) {
 
 function Build({ held: { shapes, default_shape }, at }: PartProps) {
   const [shape, setShape] = useState<string>(default_shape)
-  const building = useChange(() => buildPacket(at.company, at.name, { shape }), {
-    page: getApplicationQueryKey(at.company, at.name),
+  const building = useApplicationChange(at, () => buildPacket(at.company, at.name, { shape }), {
+    what: 'Not built.',
   })
 
   function submit(event: FormEvent) {
@@ -55,7 +57,6 @@ function Build({ held: { shapes, default_shape }, at }: PartProps) {
 
   return (
     <form onSubmit={submit} className="space-y-3 pt-2">
-      <Refused what="Not built." why={building.error} />
       <Choice
         legend="Shape"
         name="shape"
@@ -74,8 +75,8 @@ function Build({ held: { shapes, default_shape }, at }: PartProps) {
 function MarkSent({ held: { channels, posting }, at }: PartProps) {
   const [channel, setChannel] = useState<string>(channels[0]?.value ?? '')
   const [where, setWhere] = useState(posting?.url ?? '')
-  const marking = useChange(() => markSent(at.company, at.name, { channel, where }), {
-    page: getApplicationQueryKey(at.company, at.name),
+  const marking = useApplicationChange(at, () => markSent(at.company, at.name, { channel, where }), {
+    what: 'Not marked sent.',
   })
 
   function submit(event: FormEvent) {
@@ -85,7 +86,6 @@ function MarkSent({ held: { channels, posting }, at }: PartProps) {
 
   return (
     <form onSubmit={submit} className="space-y-4 pt-2">
-      <Refused what="Not marked sent." why={marking.error} />
       <Choice
         legend="Sent by"
         name="channel"

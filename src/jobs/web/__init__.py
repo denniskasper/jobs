@@ -149,7 +149,7 @@ def create_app(
         api.include_router(area.router(service))
     app.include_router(api)
 
-    @app.get("/health", include_in_schema=False)
+    @app.api_route("/health", methods=["GET", "HEAD"], include_in_schema=False)
     def health() -> Response:
         # What the container's health check asks. A volume that failed to mount is the one
         # thing a running process cannot see from the inside any other way.

@@ -103,10 +103,12 @@ const sandbox = await createSandbox({
         {
           // AGENTS.md asks for a virtualenv built with Python 3.14 itself. Then the browser the
           // Playwright just installed expects: already in the mounted cache unless Playwright
-          // was upgraded, in which case it is fetched once.
+          // was upgraded, in which case it is fetched once. Then the pages, without which the
+          // browser tests skip.
           command:
             "python3.14 -m venv .venv && .venv/bin/pip install -q -e '.[dev]'" +
-            ' && .venv/bin/playwright install --only-shell chromium',
+            ' && .venv/bin/playwright install --only-shell chromium' +
+            ' && cd frontend && npm ci --no-audit --no-fund && npm run build',
           timeoutMs: 600_000,
         },
       ],

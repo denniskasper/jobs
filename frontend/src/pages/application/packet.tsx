@@ -63,7 +63,7 @@ function Build({ held: { shapes, default_shape }, at }: PartProps) {
         choices={shapes}
         chosen={shape}
         onChoose={setShape}
-        note="The Letter, then its Documents in their order, the resume first. Building again replaces what was built before."
+        note="In a file of several, the Letter comes first, then the resume, then the other Documents in their order. Building again replaces what was built before."
       />
       <Button type="submit" busy={building.isPending && 'Building…'}>
         Build

@@ -1,11 +1,11 @@
 """Packets: an Application's Letter and Documents built into the files that are sent in one go.
 
-A Packet is built in one of four shapes into `packet/` in the Application's folder, apart from its
+A Packet is built in one of five shapes into `packet/` in the Application's folder, apart from its
 Documents, and building again replaces what was there. The Letter is printed by the Printer that
-builds its own PDF; merged files follow the Application's order with the Letter first and the
-resume next, and an image becomes an A4 page of its own. The files are named in German after the
-surname of the applicant the Letter is from, which `letter/applicant.yaml` in the data directory
-says, written by hand like the template the Letter is set in (decision 60).
+builds its own PDF; merged files follow the Application's order with the Letter first and the resume
+next where it has no file of its own, and an image becomes an A4 page of its own. The files are
+named in German after the surname of the applicant the Letter is from, which `letter/applicant.yaml`
+in the data directory says, written by hand like the template the Letter is set in (decision 60).
 
 Marking an Application sent freezes the Packet as it was built: what it was built from is kept
 beside its files, and a Packet built from another Letter or other Documents than the Application
@@ -70,6 +70,7 @@ class Shape(StrEnum):
     EVERYTHING = "everything"
     LETTER_AND_REST = "letter-and-rest"
     LETTER_RESUME_AND_REST = "letter-resume-and-rest"
+    RESUME_AND_REST = "resume-and-rest"
     EACH = "each"
 
     @property
@@ -81,8 +82,12 @@ _SHAPE_LABELS = {
     Shape.EVERYTHING: "Everything in one PDF",
     Shape.LETTER_AND_REST: "The Letter and the rest",
     Shape.LETTER_RESUME_AND_REST: "The Letter, the resume and the rest",
+    Shape.RESUME_AND_REST: "The resume, and the Letter with the rest",
     Shape.EACH: "One file per Document",
 }
+
+# The shapes in which the resume has a file of its own, so that one has to be found.
+_WITH_RESUME = (Shape.LETTER_RESUME_AND_REST, Shape.RESUME_AND_REST)
 
 # As most portals want it.
 DEFAULT = Shape.LETTER_RESUME_AND_REST
@@ -258,7 +263,7 @@ def _files(
     held = _held(data_dir, folder)
     resume = next((each for each in held if _RESUME.search(_stem(each.name))), None)
     rest = [each for each in held if each is not resume]
-    if shape is Shape.LETTER_RESUME_AND_REST and resume is None:
+    if shape in _WITH_RESUME and resume is None:
         raise Refused(
             "No Document is taken for the resume: one is when its name says Lebenslauf, CV or "
             "resume. Rename it, or choose another shape."
@@ -282,6 +287,12 @@ def _files(
             letter.name: [letter],
             f"{surname}_{_RESUME_FILE}.pdf": [resume],
             f"{surname}_{_REST}.pdf": rest,
+        }
+    elif shape is Shape.RESUME_AND_REST:
+        assert resume is not None
+        parts = {
+            f"{surname}_{_RESUME_FILE}.pdf": [resume],
+            f"{surname}_{_REST}.pdf": [letter, *rest],
         }
     else:
         if any(each.name == letter.name for each in held):

@@ -72,6 +72,7 @@ export const Shape = {
   everything: 'everything',
   'letter-and-rest': 'letter-and-rest',
   'letter-resume-and-rest': 'letter-resume-and-rest',
+  'resume-and-rest': 'resume-and-rest',
   each: 'each',
 } as const;
 

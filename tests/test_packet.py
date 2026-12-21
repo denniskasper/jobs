@@ -1,5 +1,5 @@
 """A Packet: an Application's Letter and Documents built into the files a portal or an email takes,
-in one of four shapes, written into its folder and offered for download.
+in one of five shapes, written into its folder and offered for download.
 
 Every company, role, applicant, Letter and file here is invented.
 """
@@ -103,7 +103,7 @@ def texts(content: bytes) -> list[str]:
     return [page.extract_text().strip() for page in pypdf.PdfReader(io.BytesIO(content)).pages]
 
 
-def test_the_page_offers_the_four_shapes_with_the_letter_the_resume_and_the_rest_chosen(
+def test_the_page_offers_the_five_shapes_with_the_letter_the_resume_and_the_rest_chosen(
     dashboard: TestClient, ready: Path
 ) -> None:
     page = look(dashboard, PAGE)
@@ -112,6 +112,7 @@ def test_the_page_offers_the_four_shapes_with_the_letter_the_resume_and_the_rest
         {"value": "everything", "label": "Everything in one PDF"},
         {"value": "letter-and-rest", "label": "The Letter and the rest"},
         {"value": "letter-resume-and-rest", "label": "The Letter, the resume and the rest"},
+        {"value": "resume-and-rest", "label": "The resume, and the Letter with the rest"},
         {"value": "each", "label": "One file per Document"},
     ]
     assert page["default_shape"] == "letter-resume-and-rest"
@@ -147,6 +148,7 @@ def test_the_default_builds_the_letter_the_resume_and_the_rest(
             "letter-resume-and-rest",
             ["Mustermann_Anlagen.pdf", "Mustermann_Anschreiben.pdf", "Mustermann_Lebenslauf.pdf"],
         ),
+        ("resume-and-rest", ["Mustermann_Anlagen.pdf", "Mustermann_Lebenslauf.pdf"]),
         (
             "each",
             ["Lebenslauf.pdf", "Mustermann_Anschreiben.pdf", "certificate.pdf", "zeugnis.pdf"],
@@ -173,6 +175,20 @@ def test_everything_in_one_has_the_letter_first_the_resume_next_and_the_rest_in_
         "Certificate in welding",
         "Zeugnis from a shipyard",
     ]
+
+
+def test_the_letter_goes_first_in_the_rest_when_only_the_resume_is_apart(
+    dashboard: TestClient, ready: Path
+) -> None:
+    page = build(dashboard, "resume-and-rest")
+
+    assert texts((ready / "packet" / "Mustermann_Lebenslauf.pdf").read_bytes()) == texts(RESUME)
+    assert texts((ready / "packet" / "Mustermann_Anlagen.pdf").read_bytes()) == [
+        LETTER_TEXT,
+        "Certificate in welding",
+        "Zeugnis from a shipyard",
+    ]
+    assert page["packet"] == ["Mustermann_Lebenslauf.pdf", "Mustermann_Anlagen.pdf"]
 
 
 def test_the_rest_follows_the_order_of_the_documents_with_the_resume_first(
@@ -387,12 +403,13 @@ def test_a_surname_that_cannot_name_a_file_builds_nothing(
     assert built_files(ready) == []
 
 
-def test_the_letter_and_the_resume_need_a_document_recognised_as_the_resume(
-    dashboard: TestClient, ready: Path
+@pytest.mark.parametrize("shape", ["letter-resume-and-rest", "resume-and-rest"])
+def test_a_file_for_the_resume_needs_a_document_recognised_as_the_resume(
+    dashboard: TestClient, ready: Path, shape: str
 ) -> None:
     do(dashboard, f"{PAGE}/documents/remove", name="Lebenslauf.pdf")
 
-    why = not_built(dashboard)
+    why = not_built(dashboard, shape)
 
     assert why.startswith("No Document is taken for the resume")
     assert built_files(ready) == []

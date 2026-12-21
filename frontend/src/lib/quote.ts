@@ -6,7 +6,7 @@ export interface Draft {
   passages: Passage[]
 }
 
-export interface Passage {
+interface Passage {
   passage: string
   said: string
 }

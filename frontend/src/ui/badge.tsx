@@ -23,11 +23,11 @@ export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return (
     <span
       className={classes(
-        'inline-flex items-center gap-2 font-label text-small whitespace-nowrap',
+        'inline-flex items-baseline gap-2 font-label text-small whitespace-nowrap',
         tone === 'good' ? 'font-semibold text-ink' : tone === 'past' ? 'text-ink-3' : 'text-ink-2',
       )}
     >
-      <Mark tone={tone} />
+      <Mark tone={tone} className="-translate-y-px" />
       {children}
     </span>
   )

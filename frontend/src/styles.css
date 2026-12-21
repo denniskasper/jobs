@@ -90,6 +90,8 @@ html[data-theme='dark'] {
   --text-title--line-height: 28px;
   --text-lede: clamp(34px, 2.6vw + 23px, 56px);
   --text-lede--line-height: 1.04;
+  --text-record: clamp(25px, 0.8vw + 21px, 34px);
+  --text-record--line-height: 1.16;
 
   --shadow-*: initial;
   --shadow-lift: var(--lift);

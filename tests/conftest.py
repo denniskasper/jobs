@@ -324,6 +324,22 @@ def page(browser: Browser, dashboard: TestClient) -> Iterator[Page]:
         yield window
 
 
+def hold_the_clock(page: Page) -> None:
+    """Stops the clock of a page that has loaded, so that a turn passes only when the test says so,
+    however long the test itself takes. `page.clock.resume()` lets it go on."""
+    page.clock.pause_at(page.evaluate("Date.now()") / 1000 + 1)
+
+
+def requests_for(page: Page, address: str) -> list[str]:
+    """Every request the page makes for an address from now on, as they are made."""
+    asked: list[str] = []
+    page.on(
+        "request",
+        lambda request: asked.append(request.url) if request.url.endswith(address) else None,
+    )
+    return asked
+
+
 def run_next_registration(dashboard: TestClient) -> None:
     """Explore the Registration that has waited longest, which nothing does by itself here: the
     fixtures pass no runner, so a test looks at the pages before and after at its own choosing."""

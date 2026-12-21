@@ -11,7 +11,7 @@ import pytest
 from playwright.sync_api import Page, expect
 from starlette.testclient import TestClient
 
-from conftest import Pages, ScriptedModel, run_next_registration
+from conftest import Pages, ScriptedModel, hold_the_clock, requests_for, run_next_registration
 from test_rederivation import redesign_the_portal, register_institute
 from test_registrations import BAKERY, hand_in, registrations_on
 from test_sources import FOLLOW_TO_LISTING
@@ -74,29 +74,28 @@ def test_the_sources_page_keeps_itself_up_to_date_but_not_under_the_users_hands(
     page.goto("/sources")
     going = page.locator("#registrations")
     expect(going).to_contain_text("next in line")
-    page.wait_for_load_state("networkidle")
-    asked: list[str] = []
-    page.on("request", lambda request: asked.append(request.url))
+    hold_the_clock(page)
+    asked = requests_for(page, "/api/sources")
     # No model answers, so it ends refused.
     run_next_registration(dashboard)
 
     page.get_by_label("Label").fill("Ank")
-    page.clock.fast_forward(A_TURN)
+    page.clock.run_for(A_TURN)
     assert asked == []
     expect(going).to_contain_text("next in line")
 
     page.get_by_label("Label").blur()
+    page.clock.resume()
     page.clock.fast_forward(A_TURN)
     expect(going).to_contain_text("Refused")
     # Nothing else on the page was touched.
     expect(page.get_by_label("Label")).to_have_value("Ank")
 
     # Nothing is waiting any more, so no further turn asks.
-    page.wait_for_load_state("networkidle")
-    asked.clear()
+    brought = len(asked)
     page.clock.fast_forward(A_TURN)
     page.clock.fast_forward(A_TURN)
-    assert asked == []
+    assert len(asked) == brought
 
 
 def test_a_registration_that_ends_in_a_source_stays_in_view_while_another_goes_on(

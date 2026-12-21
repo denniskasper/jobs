@@ -65,7 +65,7 @@ Two settings name the models, from the environment in either case:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `MODEL` | `claude-opus-5` | The model that works out how to read a Source. |
+| `MODEL` | `claude-opus-5-6` | The model that works out how to read a Source. |
 | `PROSE_MODEL` | whatever `MODEL` is | The model that writes Letters. |
 
 ## Without a model

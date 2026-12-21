@@ -30,7 +30,7 @@ What follows is the part that lives outside it, set up once by hand.
 | `DATA_REPO_TOKEN` | Dokploy environment | A fine-grained GitHub token, **`jobs-data` only, Contents read and write**. |
 | `FRONTEND_DIR` | the image, `/app/frontend` | The built pages. Unset, the `frontend/dist` of the checkout. |
 | `HOST`, `PORT` | the image, `0.0.0.0:8000` | Where uvicorn listens inside the container. |
-| `MODEL` | Dokploy environment, optional, default `claude-opus-5` | The model that derives a Source's config at registration (decision 39). |
+| `MODEL` | Dokploy environment, optional, default `claude-opus-5-6` | The model that derives a Source's config at registration (decision 39). |
 | `PROSE_MODEL` | Dokploy environment, optional, default whatever `MODEL` is | The model that writes Letters, so that prose can run on the best model while registration runs on another (decision 31). Asked through the same command with the same credential, and given no tools either. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Dokploy environment | How the `claude` command in the image is signed in. Minted by hand with `claude setup-token`, good for a year. |
 | `POLL_EVERY_HOURS` | optional, default `24` | How long after its last poll a Source is polled again, with nobody asking. `0` turns the schedule off and leaves polling to the dashboard. |

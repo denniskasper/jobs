@@ -2,7 +2,7 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { type FormEvent, useCallback, useState } from 'react'
 
 import { create, useShell } from '../api/generated'
-import { bookmarkButton } from '../lib/bookmark'
+import { bookmarkButton, bookmarkFile } from '../lib/bookmark'
 import { inFolder } from '../lib/folder'
 import { useChange } from '../lib/query'
 import { Button } from '../ui/button'
@@ -92,19 +92,60 @@ function NewApplication() {
 }
 
 function BringIn() {
+  const report = useReport()
+  const button = bookmarkButton(`${location.origin}/applications/new`)
   // React refuses to set a `javascript:` address, which is what a bookmark button is.
-  const link = useCallback((here: HTMLAnchorElement | null) => {
-    here?.setAttribute('href', bookmarkButton(`${location.origin}/applications/new`))
-  }, [])
-  // A browser gives such a bookmark no icon and takes its name from the link, so the name has one.
-  return (
-    <Note className="border-t border-hair pt-5">
-      Drag{' '}
-      <a ref={link} id="bookmark" className="font-semibold text-accent underline">
-        📥 Bring in
-      </a>{' '}
-      to your bookmarks bar. On a Posting's page, select its text and press it: this form opens with
-      that page's title, address and the text you selected.
-    </Note>
+  const link = useCallback(
+    (here: HTMLAnchorElement | null) => here?.setAttribute('href', button),
+    [button],
   )
+
+  async function download() {
+    try {
+      const file = new Blob([bookmarkFile(button, await asAddress('/static/icon-192.png'))], {
+        type: 'text/html',
+      })
+      const address = URL.createObjectURL(file)
+      Object.assign(document.createElement('a'), {
+        href: address,
+        download: 'bring-in-bookmark.html',
+      }).click()
+      URL.revokeObjectURL(address)
+    } catch {
+      report({ what: 'Not downloaded.', why: 'The icon could not be fetched. Try again.' })
+    }
+  }
+
+  return (
+    <div className="space-y-3 border-t border-hair pt-5">
+      <Note>
+        Drag{' '}
+        <a ref={link} id="bookmark" className="font-semibold text-accent underline">
+          Bring in
+        </a>{' '}
+        to your bookmarks bar. On a Posting's page, select its text and press it: this form opens
+        with that page's title, address and the text you selected.
+      </Note>
+      <Note>
+        Dragged there, it shows the browser's globe. To have it with this app's icon, download it
+        and import the file in your browser's bookmark manager instead.
+      </Note>
+      <Button look="small" onClick={() => void download()}>
+        Download with icon
+      </Button>
+    </div>
+  )
+}
+
+/** A file this app serves, as a `data:` address. */
+async function asAddress(path: string): Promise<string> {
+  const answer = await fetch(path)
+  if (!answer.ok) throw new Error(`${path}: ${answer.status}`)
+  const held = await answer.blob()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(held)
+  })
 }

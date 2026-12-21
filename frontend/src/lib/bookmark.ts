@@ -33,6 +33,23 @@ export function bookmarkButton(target: string): string {
   return `javascript:${script.replaceAll('%', '%25')}`
 }
 
+const inAttribute = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+
+/** A file of bookmarks, as browsers export and import them, with the bookmark button in it. It is
+ * the one way to give the button an icon: a browser takes a bookmark's from the site it leads to,
+ * and a `javascript:` address leads to none. `icon` is a `data:` address. */
+export function bookmarkFile(button: string, icon: string): string {
+  return `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+<TITLE>Bookmarks</TITLE>
+<H1>Bookmarks</H1>
+<DL><p>
+    <DT><A HREF="${inAttribute(button)}" ICON="${icon}">Bring in</A>
+</DL><p>
+`
+}
+
 /** The text a bookmark button brought along, off the `#` of the address it opened. */
 export function textBehind(hash: string): string | undefined {
   return new URLSearchParams(hash.replace(/^#/, '')).get('text') ?? undefined

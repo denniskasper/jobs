@@ -1,21 +1,19 @@
-"""Seam A: the running application, driven through its HTTP surface.
+"""Seam A: the running application, driven through its API.
 
 Every test gets a temporary data directory, a fixed clock, a network that refuses to be used and
 a committer that only remembers what it was asked to commit, so the suite passes offline and never
 writes outside its own directory.
 """
 
-import html
-import re
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
-from starlette.applications import Starlette
+from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from jobs.commits import CommitFailed
@@ -251,42 +249,78 @@ def without_a_printer(
 def run_next_registration(dashboard: TestClient) -> None:
     """Explore the Registration that has waited longest, which nothing does by itself here: the
     fixtures pass no runner, so a test looks at the pages before and after at its own choosing."""
-    cast(Starlette, dashboard.app).state.registrations.run_next()
+    cast(FastAPI, dashboard.app).state.registrations.run_next()
 
 
 def fetch_next_answer(dashboard: TestClient) -> None:
     """Fetch the answer that has been asked for longest, which nothing does by itself here: with
     no runner an answer about a Letter waits, as a Registration does."""
-    cast(Starlette, dashboard.app).state.letters.answer_next()
+    cast(FastAPI, dashboard.app).state.letters.answer_next()
 
 
-def register(dashboard: TestClient, url: str, label: str = "", rule: str = "") -> str:
-    """Register a Source the way the user does, and give back the page they end up looking at:
-    the new Source's page, or the Sources page with a refusal. The form is handed in, the
-    Registration explored, and the Sources page looked at, from where a Registration that ended
-    in a Source links to it. No other test hands in the Register form to get a Source, so how a
-    Registration comes to its end can change without any scenario changing."""
-    handed_in = dashboard.post(
-        "/sources", data={"url": url, "label": label, "rule": rule}, follow_redirects=False
-    )
-    if handed_in.status_code != 303:
-        # Refused on the form at once.
-        refused: str = handed_in.text
-        return refused
+# What the API answers with for one page: the JSON of one of the models in `jobs.web.answers`.
+type Answer = dict[str, Any]
+
+
+def look(dashboard: TestClient, address: str) -> Answer:
+    """What a page is given, which has to be there."""
+    response = dashboard.get(address)
+    assert response.status_code == 200, response.text
+    found: Answer = response.json()
+    return found
+
+
+def do(dashboard: TestClient, address: str, **body: Any) -> Answer:
+    """Ask for a change that has to be carried out, and give back the page as it stands then."""
+    response = dashboard.post(address, json=body)
+    assert response.status_code == 200, response.text
+    done: Answer = response.json()
+    return done
+
+
+def refused(dashboard: TestClient, address: str, status: int = 422, **body: Any) -> str:
+    """Ask for a change that has to be refused with `status`, and give back why."""
+    response = dashboard.post(address, json=body)
+    assert response.status_code == status, response.text
+    why: str = response.json()["detail"]
+    return why
+
+
+def hand_in_and_explore(
+    dashboard: TestClient, url: str, label: str = "", rule: str = ""
+) -> Answer | str:
+    """Hand in the Register form and explore the Registration. Gives back the Registration as it
+    ended, or why it was refused at once."""
+    handed_in = dashboard.post("/api/sources", json={"url": url, "label": label, "rule": rule})
+    if handed_in.status_code != 200:
+        refusal: str = handed_in.json()["detail"]
+        return refusal
     run_next_registration(dashboard)
-    page: str = dashboard.get("/sources").text
-    registered = re.search(r'href="([^"]+)">Check its config<', page)
-    if registered:
-        page = dashboard.get(registered[1]).text
-    return page
+    ended: Answer = look(dashboard, "/api/sources")["registrations"][-1]
+    return ended
 
 
-def try_again(dashboard: TestClient, page: str) -> str:
-    """Follow "Try again" on the one refused Registration a Sources page shows, and give back
-    the page with the form."""
-    (link,) = re.findall(r'href="([^"]+)">Try again<', page)
-    form: str = dashboard.get(html.unescape(link)).text
-    return form
+def register(dashboard: TestClient, url: str, label: str = "", rule: str = "") -> Answer:
+    """Register a Source the way the user does, and give back the Source's page. It has to end in
+    a Source. No other test hands in the Register form to get a Source, so how a Registration
+    comes to its end can change without any scenario changing."""
+    ended = hand_in_and_explore(dashboard, url, label, rule)
+    assert isinstance(ended, dict), ended
+    assert ended["state"] == "registered", ended["said"]
+    do_seen = dashboard.post("/api/registrations/seen", json={"identifiers": [ended["identifier"]]})
+    assert do_seen.status_code == 204
+    return look(dashboard, f"/api/sources/{ended['source']}")
+
+
+def refused_registration(dashboard: TestClient, url: str, label: str = "", rule: str = "") -> str:
+    """Try to register a Source, which has to be refused, at once or once explored, and give back
+    why."""
+    ended = hand_in_and_explore(dashboard, url, label, rule)
+    if isinstance(ended, str):
+        return ended
+    assert ended["state"] == "refused", ended
+    why: str = ended["said"]
+    return why
 
 
 @pytest.fixture

@@ -4,9 +4,7 @@ in one of four shapes, written into its folder and offered for download.
 Every company, role, applicant, Letter and file here is invented.
 """
 
-import html
 import io
-import re
 from pathlib import Path
 
 import pypdf
@@ -16,27 +14,29 @@ from starlette.testclient import TestClient
 
 from conftest import (
     PDF,
+    Answer,
     Pages,
     RememberedCommits,
     RememberedPages,
     ScriptedModel,
     SettableClock,
     WriteApplication,
+    do,
     fetch_next_answer,
+    look,
+    no_chromium,
     pdf_of,
+    refused,
 )
 from jobs.printing import ChromiumPrinter
 from jobs.web import create_app
-from test_fetching import no_chromium
-from test_letter_revision import ANSWER, BODY, FOLDER, PAGE, RECORD, part, write_brief
+from test_letter_revision import ANSWER, BODY, FOLDER, PAGE, RECORD, write_brief
 
 RESUME = pdf_of("Resume of Erika Mustermann", "Resume, second page")
 CERTIFICATE = pdf_of("Certificate in welding")
 ZEUGNIS = pdf_of("Zeugnis from a shipyard")
 
 LETTER_TEXT = "Printed by the fixtures"
-
-SHAPES = ("everything", "letter-and-rest", "letter-resume-and-rest", "each")
 
 
 def photo() -> bytes:
@@ -58,8 +58,7 @@ def ready(dashboard: TestClient, write_application: WriteApplication, data_dir: 
     Zeugnis, in that order, from an applicant whose surname is known. Gives back its folder."""
     write_application(FOLDER, RECORD)
     say_who(data_dir)
-    edited = dashboard.post(f"{PAGE}/letter/edit", data={"body": BODY})
-    assert edited.status_code == 200, edited.text
+    do(dashboard, f"{PAGE}/letter/edit", body=BODY)
     for name, content in (
         ("certificate.pdf", CERTIFICATE),
         ("Lebenslauf.pdf", RESUME),
@@ -80,16 +79,15 @@ def upload(dashboard: TestClient, name: str, content: bytes) -> None:
     assert uploaded.status_code == 200, uploaded.text
 
 
-def build(dashboard: TestClient, shape: str | None = None, status: int = 200) -> str:
-    """Build a Packet from the form the page offers, in `shape` or the one it has chosen."""
-    page = dashboard.get(PAGE).text
-    (action,) = re.findall(
-        r'<form[^>]*action="([^"]+)"[^>]*>(?:(?!</form>).)*>Build<', page, re.DOTALL
-    )
-    built = dashboard.post(html.unescape(action), data={"shape": shape} if shape else {})
-    assert built.status_code == status, built.text
-    text: str = built.text
-    return text
+def build(dashboard: TestClient, shape: str | None = None) -> Answer:
+    """Build a Packet in `shape`, or in the default one when none is said, and give back the page
+    as it stands then."""
+    return do(dashboard, f"{PAGE}/packet", **({"shape": shape} if shape else {}))
+
+
+def not_built(dashboard: TestClient, shape: str | None = None, status: int = 422) -> str:
+    """Try to build a Packet, which has to be refused, and give back why."""
+    return refused(dashboard, f"{PAGE}/packet", status, **({"shape": shape} if shape else {}))
 
 
 def built_files(folder: Path) -> list[str]:
@@ -100,12 +98,6 @@ def built_files(folder: Path) -> list[str]:
     return sorted(each.name for each in packet.iterdir() if not each.name.startswith("."))
 
 
-def offered(page: str) -> dict[str, str]:
-    """The built files the page offers for download, by name, in the order it lists them."""
-    found = re.findall(r'<a[^>]*class="packet-file"[^>]*href="([^"]+)"[^>]*>([^<]+)<', page)
-    return {name: html.unescape(address) for address, name in found}
-
-
 def texts(content: bytes) -> list[str]:
     """The text of each page of a PDF, in order."""
     return [page.extract_text().strip() for page in pypdf.PdfReader(io.BytesIO(content)).pages]
@@ -114,11 +106,15 @@ def texts(content: bytes) -> list[str]:
 def test_the_page_offers_the_four_shapes_with_the_letter_the_resume_and_the_rest_chosen(
     dashboard: TestClient, ready: Path
 ) -> None:
-    page = dashboard.get(PAGE).text
-    values = re.findall(r'<input[^>]*name="shape"[^>]*value="([^"]+)"', page)
-    assert values == list(SHAPES)
-    (checked,) = re.findall(r'<input[^>]*name="shape"[^>]*value="([^"]+)"[^>]*checked', page)
-    assert checked == "letter-resume-and-rest"
+    page = look(dashboard, PAGE)
+    assert page["no_packet_printer"] is None
+    assert page["shapes"] == [
+        {"value": "everything", "label": "Everything in one PDF"},
+        {"value": "letter-and-rest", "label": "The Letter and the rest"},
+        {"value": "letter-resume-and-rest", "label": "The Letter, the resume and the rest"},
+        {"value": "each", "label": "One file per Document"},
+    ]
+    assert page["default_shape"] == "letter-resume-and-rest"
 
 
 def test_the_default_builds_the_letter_the_resume_and_the_rest(
@@ -183,10 +179,7 @@ def test_the_rest_follows_the_order_of_the_documents_with_the_resume_first(
     dashboard: TestClient, ready: Path
 ) -> None:
     for _ in range(2):
-        moved = dashboard.post(
-            f"{PAGE}/documents/move", data={"name": "zeugnis.pdf", "direction": "up"}
-        )
-        assert moved.status_code == 200, moved.text
+        do(dashboard, f"{PAGE}/documents/move", name="zeugnis.pdf", up=True)
 
     build(dashboard, "letter-and-rest")
 
@@ -240,14 +233,13 @@ def test_the_letter_is_printed_as_the_letters_own_pdf_is(
 def test_the_built_files_are_offered_for_download(dashboard: TestClient, ready: Path) -> None:
     page = build(dashboard)
 
-    files = offered(page)
-    assert list(files) == [
+    assert page["packet"] == [
         "Mustermann_Anschreiben.pdf",
         "Mustermann_Lebenslauf.pdf",
         "Mustermann_Anlagen.pdf",
     ]
-    for name, address in files.items():
-        downloaded = dashboard.get(address)
+    for name in page["packet"]:
+        downloaded = dashboard.get(f"{PAGE}/packet/{name}")
         assert downloaded.status_code == 200
         assert downloaded.content == (ready / "packet" / name).read_bytes()
         assert downloaded.headers["content-type"] == "application/pdf"
@@ -259,7 +251,7 @@ def test_one_file_per_document_is_offered_in_the_order_of_the_documents(
 ) -> None:
     page = build(dashboard, "each")
 
-    assert list(offered(page)) == [
+    assert page["packet"] == [
         "Mustermann_Anschreiben.pdf",
         "certificate.pdf",
         "Lebenslauf.pdf",
@@ -281,7 +273,7 @@ def test_building_again_replaces_the_files_built_before(dashboard: TestClient, r
     page = build(dashboard, "everything")
 
     assert built_files(ready) == ["Mustermann_Bewerbung.pdf"]
-    assert list(offered(page)) == ["Mustermann_Bewerbung.pdf"]
+    assert page["packet"] == ["Mustermann_Bewerbung.pdf"]
 
 
 def test_building_is_committed_with_the_files_it_wrote_and_removed(
@@ -300,26 +292,23 @@ def test_a_failed_commit_says_so_and_the_files_are_built(
 ) -> None:
     committer.commit_failure = "the disk is full"
 
-    page = build(dashboard, status=500)
+    why = not_built(dashboard, status=500)
 
-    assert "could not be committed" in page
-    assert "the disk is full" in page
+    assert "could not be committed: the disk is full" in why
+    assert look(dashboard, PAGE)["packet"] != []
     assert built_files(ready) != []
 
 
 def test_nothing_is_built_while_the_application_is_not_todo(
     dashboard: TestClient, ready: Path
 ) -> None:
-    dashboard.post(f"{PAGE}/status", data={"status": "waiting"})
-    assert ">Build<" not in dashboard.get(PAGE).text
+    do(dashboard, f"{PAGE}/status", status="waiting")
+    assert look(dashboard, PAGE)["status"] == "waiting"
 
-    refused = dashboard.post(f"{PAGE}/packet", data={"shape": "everything"})
-
-    assert refused.status_code == 422
-    page = refused.text
-
-    assert "Not built." in part(page, "packet")
-    assert "Waiting" in part(page, "packet")
+    assert not_built(dashboard, "everything") == (
+        "This Application is Waiting, so no Packet can be built for it. Set it back to To do to "
+        "build one."
+    )
     assert built_files(ready) == []
 
 
@@ -329,9 +318,9 @@ def test_nothing_is_built_without_a_letter(
     write_application(FOLDER, RECORD)
     say_who(data_dir)
 
-    page = build(dashboard, status=422)
+    why = not_built(dashboard)
 
-    assert "has no Letter" in part(page, "packet")
+    assert why == "This Application has no Letter yet, and a Packet begins with it."
     assert not (data_dir / "applications" / FOLDER / "packet").exists()
 
 
@@ -339,14 +328,13 @@ def test_nothing_is_built_while_a_revision_waits(
     dashboard: TestClient, ready: Path, data_dir: Path, model: ScriptedModel
 ) -> None:
     write_brief(data_dir)
-    said = dashboard.post(f"{PAGE}/letter/say", data={"message": "Shorter, please."})
-    assert said.status_code == 200, said.text
+    do(dashboard, f"{PAGE}/letter/say", message="Shorter, please.")
     model.answers.append(ANSWER.replace("Kind regards", "Best regards"))
     fetch_next_answer(dashboard)
 
-    page = build(dashboard, status=422)
+    why = not_built(dashboard)
 
-    assert "Revision is waiting" in part(page, "packet")
+    assert why == "A Revision is waiting: accept or reject it first."
     assert built_files(ready) == []
 
 
@@ -354,12 +342,11 @@ def test_nothing_is_built_while_an_answer_is_under_way(
     dashboard: TestClient, ready: Path, data_dir: Path
 ) -> None:
     write_brief(data_dir)
-    said = dashboard.post(f"{PAGE}/letter/say", data={"message": "Shorter, please."})
-    assert said.status_code == 200, said.text
+    do(dashboard, f"{PAGE}/letter/say", message="Shorter, please.")
 
-    page = build(dashboard, status=422)
+    why = not_built(dashboard)
 
-    assert "answer about its Letter is under way" in part(page, "packet")
+    assert why.startswith("An answer about its Letter is under way, so no Packet can be built yet")
     assert built_files(ready) == []
 
 
@@ -368,17 +355,13 @@ def test_without_a_printer_the_page_says_no_packet_can_be_built(
 ) -> None:
     write_application(FOLDER, RECORD)
     say_who(data_dir)
-    without_a_printer.post(f"{PAGE}/letter/edit", data={"body": BODY})
+    do(without_a_printer, f"{PAGE}/letter/edit", body=BODY)
 
-    page = without_a_printer.get(PAGE).text
+    page = look(without_a_printer, PAGE)
 
-    assert "No Packet can be built: this service was started without a printer." in part(
-        page, "packet"
-    )
-    assert ">Build<" not in page
-    refused = without_a_printer.post(f"{PAGE}/packet", data={"shape": "everything"})
-    assert refused.status_code == 422
-    assert "No Packet can be built" in part(refused.text, "packet")
+    why = "No Packet can be built: this service was started without a printer."
+    assert page["no_packet_printer"] == why
+    assert not_built(without_a_printer, "everything") == why
     assert not (data_dir / "applications" / FOLDER / "packet").exists()
 
 
@@ -387,9 +370,9 @@ def test_nothing_is_built_without_the_applicants_surname(
 ) -> None:
     (data_dir / "letter" / "applicant.yaml").unlink()
 
-    page = build(dashboard, status=422)
+    why = not_built(dashboard)
 
-    assert "letter/applicant.yaml" in part(page, "packet")
+    assert "until letter/applicant.yaml in the data directory names the surname" in why
     assert built_files(ready) == []
 
 
@@ -398,21 +381,20 @@ def test_a_surname_that_cannot_name_a_file_builds_nothing(
 ) -> None:
     say_who(data_dir, "surname: ../Mustermann\n")
 
-    page = build(dashboard, status=422)
+    why = not_built(dashboard)
 
-    assert "surname" in part(page, "packet")
+    assert why == ("The surname in letter/applicant.yaml cannot name a file: '../Mustermann'.")
     assert built_files(ready) == []
 
 
 def test_the_letter_and_the_resume_need_a_document_recognised_as_the_resume(
     dashboard: TestClient, ready: Path
 ) -> None:
-    removed = dashboard.post(f"{PAGE}/documents/remove", data={"name": "Lebenslauf.pdf"})
-    assert removed.status_code == 200, removed.text
+    do(dashboard, f"{PAGE}/documents/remove", name="Lebenslauf.pdf")
 
-    page = build(dashboard, status=422)
+    why = not_built(dashboard)
 
-    assert "resume" in part(page, "packet")
+    assert why.startswith("No Document is taken for the resume")
     assert built_files(ready) == []
     # The other shapes do without one.
     build(dashboard, "letter-and-rest")
@@ -426,7 +408,7 @@ def test_with_nothing_but_the_letter_there_is_no_file_for_the_rest(
     dashboard: TestClient, ready: Path
 ) -> None:
     for name in ("certificate.pdf", "zeugnis.pdf"):
-        dashboard.post(f"{PAGE}/documents/remove", data={"name": name})
+        do(dashboard, f"{PAGE}/documents/remove", name=name)
 
     build(dashboard)
 
@@ -438,9 +420,9 @@ def test_a_document_that_cannot_be_read_builds_nothing_and_is_named(
 ) -> None:
     upload(dashboard, "scan.pdf", b"%PDF-1.7 not really a PDF")
 
-    page = build(dashboard, "everything", status=422)
+    why = not_built(dashboard, "everything")
 
-    assert "scan.pdf" in part(page, "packet")
+    assert why.startswith("scan.pdf could not be read")
     assert built_files(ready) == []
 
 

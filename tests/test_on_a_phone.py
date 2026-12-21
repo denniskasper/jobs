@@ -1,20 +1,17 @@
 """Every page at the width of a phone, in the real browser: nothing reaches past the edge of the
 screen, and the pages stay within reach along its bottom edge.
 
-Skips where Chromium cannot start, as the rendering tests do. Every Application, Posting and
-Source here is invented, as is every host.
+Every Application, Posting and Source here is invented, as is every host.
 """
 
-import re
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Browser, Page, expect
 from starlette.testclient import TestClient
 
-from conftest import Pages, ScriptedModel, WriteApplication, register
-from test_fetching import no_chromium
+from conftest import Pages, ScriptedModel, WriteApplication, opened_in, register
 from test_proposals import write_posting
 from test_sources import FOLLOW_TO_LISTING, FOLLOW_TO_POSTINGS, INSTITUTE, serve_institute
 
@@ -30,25 +27,15 @@ RECORD = (
 
 
 @pytest.fixture
-def phone() -> Iterator[Page]:
-    if reason := no_chromium():
-        pytest.skip(reason)
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            yield browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
-        finally:
-            browser.close()
+def phone(browser: Browser, dashboard: TestClient) -> Iterator[Page]:
+    with opened_in(browser, dashboard.app, WIDTH, HEIGHT) as window:
+        yield window
 
 
-def show(phone: Page, dashboard: TestClient, path: str) -> None:
-    """Put a page of the app on the phone, with the stylesheet it links to and nothing fetched
-    from anywhere: the type falls back to the system's, which is the wider of the two."""
-    markup = dashboard.get(path).text
-    stylesheet = dashboard.get("/static/dashboard.css").text
-    markup = re.sub(r'<link rel="stylesheet" href="[^"]*dashboard\.css[^"]*">', "", markup)
-    markup = re.sub(r"<link[^>]*fonts\.g[^>]*>", "", markup)
-    phone.set_content(markup.replace("</head>", f"<style>{stylesheet}</style></head>"))
+def show(phone: Page, address: str) -> None:
+    phone.goto(address)
+    expect(phone.get_by_role("heading", level=1)).to_be_visible()
+    phone.wait_for_load_state("networkidle")
 
 
 def past_the_edge(phone: Page) -> int:
@@ -71,7 +58,7 @@ def fill(
     serve_institute(network)
     model.answers = [FOLLOW_TO_LISTING, FOLLOW_TO_POSTINGS]
     register(dashboard, INSTITUTE, label="Hafenstadt Fluid Dynamics")
-    dashboard.post("/poll")
+    dashboard.post("/api/poll")
     write_posting(data_dir, "doctoral-researcher")
 
 
@@ -84,7 +71,9 @@ def fill(
         "/sources",
         "/sources/hafenstadt-fluid-dynamics",
         "/documents",
+        "/applications/new",
         f"/applications/{FOLDER}",
+        f"/applications/{FOLDER}/delete",
     ],
 )
 def test_no_page_reaches_past_the_edge_of_a_phone(
@@ -98,18 +87,18 @@ def test_no_page_reaches_past_the_edge_of_a_phone(
 ) -> None:
     fill(dashboard, data_dir, network, model, write_application)
 
-    show(phone, dashboard, path)
+    show(phone, path)
 
     assert past_the_edge(phone) == 0
 
 
 def test_the_pages_are_along_the_bottom_edge_of_a_phone_all_four_in_view(
-    phone: Page, dashboard: TestClient
+    phone: Page,
 ) -> None:
-    show(phone, dashboard, "/")
+    show(phone, "/")
 
     tabs = phone.evaluate(
-        "[...document.querySelectorAll('.bar > .tabs .tab')].map(tab => {"
+        "[...document.querySelectorAll('nav[aria-label=Pages] a')].map(tab => {"
         "  const box = tab.getBoundingClientRect();"
         "  return [tab.textContent.trim(), box.left, box.right, box.bottom, box.height];"
         "})"
@@ -134,7 +123,7 @@ def test_what_can_be_done_on_a_page_is_in_view_on_a_phone(
 ) -> None:
     fill(dashboard, data_dir, network, model, write_application)
 
-    show(phone, dashboard, "/sources/hafenstadt-fluid-dynamics")
+    show(phone, "/sources/hafenstadt-fluid-dynamics")
 
     for label in ["Poll now", "Derive again", "Disable"]:
         box = phone.get_by_role("button", name=label).bounding_box()

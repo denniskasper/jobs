@@ -10,7 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from conftest import Pages, RememberedCommits
-from test_bringing_in import already_brought_in, create, field, opened, posting_in
+from test_bringing_in import already_brought_in, create, opened, page_of, posting_in
 
 FOLDER = "nordwind-robotics/2026-09-18-simulation-engineer"
 JOB = "https://www.linkedin.com/jobs/view/3141592653"
@@ -55,21 +55,22 @@ def test_each_linkedin_address_of_a_job_finds_the_application_brought_in_under_a
 
     created = create(dashboard, company="Nordwind AG", role="Lead", link=again)
 
-    assert created.headers["location"].split("?")[0].endswith(f"/applications/{FOLDER}")
-    assert "This Posting was already brought in" in already_brought_in(dashboard, created)
+    assert created == {"folder": FOLDER, "created": False, "text": ""}
+    assert already_brought_in(dashboard, created)["posting"]["url"] == JOB
     assert len(committer.commits) == 1
 
 
 def test_another_linkedin_job_is_not_on_record(dashboard: TestClient, data_dir: Path) -> None:
     create(dashboard, company="Nordwind Robotics", role="Simulation Engineer", link=JOB)
 
-    create(
+    created = create(
         dashboard,
         company="Nordwind Robotics",
         role="Test Engineer",
         link="https://www.linkedin.com/jobs/search/?currentJobId=2718281828",
     )
 
+    assert created["created"] is True
     assert len(list((data_dir / "applications").glob("*/*"))) == 2
 
 
@@ -90,9 +91,8 @@ def test_a_short_link_is_kept_as_it_came_and_only_matches_itself(
     create(dashboard, company="Nordwind Robotics", role="Simulation Engineer", link=short)
 
     assert posting_in(data_dir)["url"] == short
-    assert "This Posting was already brought in" in already_brought_in(
-        dashboard, create(dashboard, company="Nordwind AG", role="Lead", link=short)
-    )
+    again = create(dashboard, company="Nordwind AG", role="Lead", link=short)
+    assert again == {"folder": FOLDER, "created": False, "text": ""}
     create(dashboard, company="Nordwind Robotics", role="Test Engineer", link=JOB)
     create(dashboard, company="Helios Antriebe", role="Lead", link="https://lnkd.in/k9Wv3Lp1")
     assert len(list((data_dir / "applications").glob("*/*"))) == 3
@@ -111,8 +111,8 @@ def test_a_linkedin_page_title_fills_company_and_role_without_the_place(
 ) -> None:
     page = opened(dashboard, title=title, link=JOB)
 
-    assert field(page, "company") == "Nordwind Robotics"
-    assert field(page, "role") == "Simulation Engineer"
+    assert page["company"] == "Nordwind Robotics"
+    assert page["role"] == "Simulation Engineer"
 
 
 def test_a_role_with_in_in_it_keeps_it_and_loses_only_the_place(dashboard: TestClient) -> None:
@@ -122,8 +122,8 @@ def test_a_role_with_in_in_it_keeps_it_and_loses_only_the_place(dashboard: TestC
         link=JOB,
     )
 
-    assert field(page, "company") == "Helios Antriebe"
-    assert field(page, "role") == "Engineer in Training"
+    assert page["company"] == "Helios Antriebe"
+    assert page["role"] == "Engineer in Training"
 
 
 def test_the_linkedin_apps_share_text_fills_the_link_and_the_company_and_leaves_the_role_empty(
@@ -135,10 +135,10 @@ def test_the_linkedin_apps_share_text_fills_the_link_and_the_company_and_leaves_
         "https://www.linkedin.com/jobs/view/3141592653?trk=share",
     )
 
-    assert field(page, "company") == "Nordwind Robotics"
-    assert field(page, "role") == ""
-    assert field(page, "link") == "https://www.linkedin.com/jobs/view/3141592653?trk=share"
-    assert field(page, "text") == ""
+    assert page["company"] == "Nordwind Robotics"
+    assert page["role"] == ""
+    assert page["link"] == "https://www.linkedin.com/jobs/view/3141592653?trk=share"
+    assert page["text"] == ""
     assert not (data_dir / "applications").exists()
 
 
@@ -149,10 +149,10 @@ def test_a_job_shared_from_the_app_is_created_without_a_text(
 
     create(
         dashboard,
-        company=field(page, "company"),
+        company=page["company"],
         role="Simulation Engineer",
-        link=field(page, "link"),
-        text=field(page, "text"),
+        link=page["link"],
+        text=page["text"],
     )
 
     record = posting_in(data_dir)
@@ -163,7 +163,7 @@ def test_a_job_shared_from_the_app_is_created_without_a_text(
 def test_nothing_is_fetched_for_a_linkedin_job(dashboard: TestClient, network: Pages) -> None:
     opened(dashboard, text=f"Check out this job at Nordwind Robotics: {JOB}")
     created = create(dashboard, company="Nordwind Robotics", role="Engineer", link=SHAPES[4])
-    dashboard.get(created.headers["location"])
+    page_of(dashboard, created)
     opened(dashboard, title="Nordwind Robotics hiring Engineer in Kiel | LinkedIn", link=SHAPES[2])
 
     assert network.fetched == []

@@ -4,25 +4,30 @@ answer to it, an answer that only asks back, and a Revision that is rejected.
 Every Application, Brief, body and answer here is invented.
 """
 
-import html
-import re
 from pathlib import Path
 
 import yaml
 from starlette.testclient import TestClient
 
 from conftest import (
+    Answer,
     Pages,
     RememberedCommits,
     ScriptedModel,
     SettableClock,
     WriteApplication,
+    do,
     fetch_next_answer,
+    look,
+    refused,
 )
 from jobs.web import create_app
 from test_letter_revision import (
     ANSWER,
+    ANSWERED,
+    ASKED,
     BODY,
+    FIRST,
     FOLDER,
     PAGE,
     RECORD,
@@ -31,7 +36,8 @@ from test_letter_revision import (
     conversation_path,
     difference_on,
     letter_path,
-    part,
+    said_on,
+    spans,
     write_brief,
 )
 
@@ -44,25 +50,21 @@ SHORTER = (
 REVISED = f"Shorter, as you asked.\n\n<letter>\n{SHORTER}\n</letter>\n"
 
 
-def say(dashboard: TestClient, message: str) -> str:
-    """Type a message into the box the page offers, send it, and give back the page that leads
-    to."""
-    (action,) = re.findall(
-        r'<form[^>]*action="([^"]+)"[^>]*>(?:(?!</form>).)*<textarea[^>]*name="message"',
-        dashboard.get(PAGE).text,
-        re.DOTALL,
-    )
-    said: str = dashboard.post(html.unescape(action), data={"message": message}).text
-    return said
+def say(dashboard: TestClient, message: str) -> Answer:
+    """Send a message about the Letter from the page as it stands, and give back the page as it
+    stands then."""
+    return do(dashboard, f"{PAGE}/letter/say", message=message)
 
 
-def reject(dashboard: TestClient, page: str) -> str:
-    """Press Reject under the difference a page shows, and give back the page it leads to."""
-    (action,) = re.findall(
-        r'<form[^>]*action="([^"]+)"[^>]*>(?:(?!</form>).)*>Reject<', page, re.DOTALL
-    )
-    rejected: str = dashboard.post(html.unescape(action)).text
-    return rejected
+def reject(dashboard: TestClient) -> Answer:
+    """Reject the Revision the page shows, and give back the page as it stands then."""
+    assert difference_on(look(dashboard, PAGE)) is not None
+    return do(dashboard, f"{PAGE}/letter/reject")
+
+
+def revisions_on(page: Answer) -> list[str]:
+    """What became of each Revision an answer in the Conversation carried, in order."""
+    return [each["revision"] for each in page["letter"]["messages"] if each["revision"]]
 
 
 def waiting_in(data_dir: Path) -> list[str]:
@@ -99,9 +101,9 @@ def test_a_message_shows_at_once_and_is_answered_later(
 
     said = say(dashboard, "Shorter, and do not say believe.")
 
-    conversation = part(said, "conversation")
-    assert "Shorter, and do not say believe." in conversation
-    assert "An answer is under way" in conversation
+    message = ("applicant", "Shorter, and do not say believe.")
+    assert said_on(said) == [ASKED, ANSWERED, message]
+    assert said["letter"]["under_way"]
     assert len(model.asked) == 1
     assert "Shorter, and do not say believe." in conversation_path(data_dir).read_text(
         encoding="utf-8"
@@ -111,9 +113,9 @@ def test_a_message_shows_at_once_and_is_answered_later(
 
     fetch_next_answer(dashboard)
 
-    conversation = part(dashboard.get(PAGE).text, "conversation")
-    assert "Shorter, as you asked." in conversation
-    assert "under way" not in conversation
+    page = look(dashboard, PAGE)
+    assert said_on(page) == [ASKED, ANSWERED, message, ("model", "Shorter, as you asked.")]
+    assert not page["letter"]["under_way"]
     assert [each.paths for each in committer.commits[1:]] == [[conversation_path(data_dir)]]
 
 
@@ -124,7 +126,7 @@ def test_the_prompt_for_a_message_carries_the_letter_and_everything_said_before(
     model: ScriptedModel,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    accept(dashboard, dashboard.get(PAGE).text)
+    accept(dashboard)
     model.answers += ["Which rig do you mean?", REVISED]
     say(dashboard, "Name the rig I built.")
     fetch_next_answer(dashboard)
@@ -158,22 +160,20 @@ def test_a_message_while_a_revision_waits_revises_it_against_the_letter_as_it_st
 
     # The proposal before it is in the prompt, since the model remembers nothing.
     assert "to measure before I believe." in model.asked[-1]
-    page = dashboard.get(PAGE).text
+    page = look(dashboard, PAGE)
     # Against the Letter, which is still empty, and not against the proposal before it.
     assert difference_on(page) == [
-        [("added", "Application as Research Engineer")],
-        [("added", "Dear Dr. Musterfrau,")],
-        [("added", "towing tanks are where I learned to measure.")],
-        [("added", "Kind regards")],
+        "<strong>Application as Research Engineer</strong>",
+        "Dear Dr. Musterfrau,",
+        "towing tanks are where I learned to measure.",
+        "Kind regards",
     ]
     assert waiting_in(data_dir) == [SHORTER]
     assert marked_waiting_in(data_dir) == 1
     assert "before I believe" not in conversation_path(data_dir).read_text(encoding="utf-8")
     assert not letter_path(data_dir).exists()
     # Of the two answers that carried a body, one still waits.
-    conversation = part(page, "conversation")
-    assert conversation.count("Revision: Waiting") == 1
-    assert conversation.count("Revision: Revised") == 1
+    assert revisions_on(page) == ["revised", "waiting"]
 
 
 def test_accepting_a_revised_revision_writes_the_latest_body(
@@ -187,7 +187,7 @@ def test_accepting_a_revised_revision_writes_the_latest_body(
     say(dashboard, "Shorter, and do not say believe.")
     fetch_next_answer(dashboard)
 
-    accept(dashboard, dashboard.get(PAGE).text)
+    accept(dashboard)
 
     assert letter_path(data_dir).read_text(encoding="utf-8") == SHORTER + "\n"
 
@@ -199,21 +199,21 @@ def test_with_a_letter_accepted_a_message_yields_a_difference_against_that_lette
     model: ScriptedModel,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    accept(dashboard, dashboard.get(PAGE).text)
+    accept(dashboard)
     model.answers.append(REVISED)
     say(dashboard, "Shorter, and do not say believe.")
 
     fetch_next_answer(dashboard)
 
-    assert difference_on(dashboard.get(PAGE).text) == [
-        [("same", "**Application as Research Engineer**")],
-        [("same", "Dear Dr. Musterfrau,")],
-        [
+    assert difference_on(look(dashboard, PAGE)) == [
+        spans(("same", "**Application as Research Engineer**")),
+        spans(("same", "Dear Dr. Musterfrau,")),
+        spans(
             ("same", "towing tanks are where I learned to "),
             ("removed", "measure before I believe."),
             ("added", "measure."),
-        ],
-        [("same", "Kind regards")],
+        ),
+        spans(("same", "Kind regards")),
     ]
     assert letter_path(data_dir).read_text(encoding="utf-8") == BODY + "\n"
 
@@ -225,17 +225,16 @@ def test_an_answer_without_a_body_shows_as_a_message_and_a_waiting_revision_stay
     model: ScriptedModel,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    before = difference_on(dashboard.get(PAGE).text)
     model.answers.append("Which year did you build the rig?")
     say(dashboard, "Say when I built the rig.")
 
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
-    assert "Which year did you build the rig?" in part(page, "conversation")
-    assert difference_on(page) == before
+    page = look(dashboard, PAGE)
+    assert said_on(page)[-1] == ("model", "Which year did you build the rig?")
+    assert difference_on(page) == FIRST
     assert waiting_in(data_dir) == [BODY]
-    assert part(page, "conversation").count("Revision:") == 1
+    assert revisions_on(page) == ["waiting"]
 
 
 def test_an_answer_without_a_body_proposes_nothing_when_nothing_waits(
@@ -251,10 +250,12 @@ def test_an_answer_without_a_body_proposes_nothing_when_nothing_waits(
 
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
-    assert "What should the Letter be about?" in part(page, "conversation")
+    page = look(dashboard, PAGE)
+    assert said_on(page) == [
+        ("applicant", "Write me something."),
+        ("model", "What should the Letter be about?"),
+    ]
     assert difference_on(page) is None
-    assert ">Accept<" not in page
     assert waiting_in(data_dir) == []
 
 
@@ -265,18 +266,17 @@ def test_an_answer_whose_body_is_the_letter_as_it_stands_proposes_nothing(
     model: ScriptedModel,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    accept(dashboard, dashboard.get(PAGE).text)
+    accept(dashboard)
     model.answers.append(f"I would leave it as it is.\n\n<letter>\n{BODY}\n</letter>\n")
     say(dashboard, "Is it good?")
 
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
-    assert "I would leave it as it is." in part(page, "conversation")
+    page = look(dashboard, PAGE)
+    assert said_on(page)[-1] == ("model", "I would leave it as it is.")
     assert difference_on(page) is None
-    assert ">Accept<" not in page
     assert waiting_in(data_dir) == []
-    assert "Revision: Waiting" not in part(page, "conversation")
+    assert revisions_on(page) == ["accepted"]
 
 
 def test_rejecting_leaves_the_letter_untouched_and_drops_the_body_in_one_commit(
@@ -288,7 +288,7 @@ def test_rejecting_leaves_the_letter_untouched_and_drops_the_body_in_one_commit(
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
 
-    rejected = reject(dashboard, dashboard.get(PAGE).text)
+    rejected = reject(dashboard)
 
     assert not letter_path(data_dir).exists()
     assert [each.paths for each in committer.commits[1:]] == [[conversation_path(data_dir)]]
@@ -297,9 +297,8 @@ def test_rejecting_leaves_the_letter_untouched_and_drops_the_body_in_one_commit(
     assert waiting_in(data_dir) == []
     assert "rejected" in kept
     assert difference_on(rejected) is None
-    assert ">Accept<" not in rejected
-    assert "Revision: Rejected" in part(rejected, "conversation")
-    assert "There is no Letter yet." in part(rejected, "letter")
+    assert revisions_on(rejected) == ["rejected"]
+    assert rejected["letter"]["letter"] == ""
 
 
 def test_rejecting_keeps_the_letter_that_was_accepted_before(
@@ -309,15 +308,15 @@ def test_rejecting_keeps_the_letter_that_was_accepted_before(
     model: ScriptedModel,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    accept(dashboard, dashboard.get(PAGE).text)
+    accept(dashboard)
     model.answers.append(REVISED)
     say(dashboard, "Shorter.")
     fetch_next_answer(dashboard)
 
-    rejected = reject(dashboard, dashboard.get(PAGE).text)
+    rejected = reject(dashboard)
 
     assert letter_path(data_dir).read_text(encoding="utf-8") == BODY + "\n"
-    assert "to measure before I believe." in part(rejected, "letter")
+    assert rejected["letter"]["letter"] == BODY
 
 
 def test_the_prompt_after_a_rejection_says_the_revision_was_rejected(
@@ -327,7 +326,7 @@ def test_the_prompt_after_a_rejection_says_the_revision_was_rejected(
     model: ScriptedModel,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    reject(dashboard, dashboard.get(PAGE).text)
+    reject(dashboard)
     model.answers.append(REVISED)
     say(dashboard, "Try once more, shorter.")
 
@@ -347,10 +346,9 @@ def test_rejecting_when_no_revision_waits_is_refused_and_commits_nothing(
 ) -> None:
     write_application(FOLDER, RECORD)
 
-    refused = dashboard.post(f"{PAGE}/letter/reject")
+    why = refused(dashboard, f"{PAGE}/letter/reject")
 
-    assert refused.status_code == 422
-    assert "No Revision is waiting" in refused.text
+    assert "No Revision is waiting" in why
     assert committer.commits == []
 
 
@@ -363,28 +361,24 @@ def test_a_message_with_nothing_in_it_is_refused_and_asks_nothing(
     write_application(FOLDER, RECORD)
     write_brief(data_dir)
 
-    refused = dashboard.post(f"{PAGE}/letter/say", data={"message": " \r\n"})
+    why = refused(dashboard, f"{PAGE}/letter/say", message=" \r\n")
 
-    assert refused.status_code == 422
+    assert "the message is empty" in why
     assert not conversation_path(data_dir).exists()
     fetch_next_answer(dashboard)
     assert model.asked == []
 
 
-def test_a_message_without_a_brief_is_refused_and_stays_in_the_box(
+def test_a_message_without_a_brief_is_refused(
     dashboard: TestClient, data_dir: Path, write_application: WriteApplication
 ) -> None:
     write_application(FOLDER, RECORD)
 
-    refused = dashboard.post(f"{PAGE}/letter/say", data={"message": "Mention the towing tank."})
+    why = refused(dashboard, f"{PAGE}/letter/say", message="Mention the towing tank.")
 
-    assert refused.status_code == 422
-    assert "There is no Brief" in refused.text
+    assert "There is no Brief" in why
     assert not conversation_path(data_dir).exists()
-    # Refused, and not lost: it does not have to be typed again.
-    assert re.search(
-        r'<textarea[^>]*name="message"[^>]*>Mention the towing tank\.</textarea>', refused.text
-    )
+    assert said_on(look(dashboard, PAGE)) == []
 
 
 def test_no_message_can_be_sent_while_an_answer_is_under_way(
@@ -398,11 +392,10 @@ def test_no_message_can_be_sent_while_an_answer_is_under_way(
     asked = ask_for_a_first_version(dashboard)
     kept = conversation_path(data_dir).read_text(encoding="utf-8")
 
-    refused = dashboard.post(f"{PAGE}/letter/say", data={"message": "And shorter."})
+    why = refused(dashboard, f"{PAGE}/letter/say", message="And shorter.")
 
-    assert 'name="message"' not in asked
-    assert refused.status_code == 422
-    assert "under way" in refused.text
+    assert asked["letter"]["under_way"]
+    assert "under way" in why
     assert conversation_path(data_dir).read_text(encoding="utf-8") == kept
 
 
@@ -423,8 +416,8 @@ def test_a_message_can_follow_one_that_was_never_answered(
 
     assert "A first version was asked for." in model.asked[-1]
     assert "Open with the towing tank." in model.asked[-1]
-    page = dashboard.get(PAGE).text
-    assert "No answer came" not in page
+    page = look(dashboard, PAGE)
+    assert not page["letter"]["unanswered"]
     assert difference_on(page) is not None
 
 
@@ -434,11 +427,12 @@ def test_saying_or_rejecting_in_a_folder_that_names_no_application_is_not_found(
     write_brief(data_dir)
 
     for action in ("say", "reject"):
-        missing = dashboard.post(
-            f"/applications/tuhh/2026-09-01-gone/letter/{action}", data={"message": "Hello."}
+        refused(
+            dashboard,
+            f"/api/applications/tuhh/2026-09-01-gone/letter/{action}",
+            404,
+            message="Hello.",
         )
-
-        assert missing.status_code == 404
     assert not (data_dir / "applications" / "tuhh" / "2026-09-01-gone").exists()
 
 
@@ -449,18 +443,17 @@ def test_an_answer_whose_body_is_the_one_that_waits_is_no_second_revision(
     model: ScriptedModel,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    before = difference_on(dashboard.get(PAGE).text)
     model.answers.append(f"I would keep it.\n\n<letter>\n{BODY}\n</letter>\n")
     say(dashboard, "Is that the best you can do?")
 
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
-    assert "I would keep it." in part(page, "conversation")
-    assert difference_on(page) == before
+    page = look(dashboard, PAGE)
+    assert said_on(page)[-1] == ("model", "I would keep it.")
+    assert difference_on(page) == FIRST
     assert waiting_in(data_dir) == [BODY]
     assert marked_waiting_in(data_dir) == 1
-    assert "Revision: Revised" not in part(page, "conversation")
+    assert revisions_on(page) == ["waiting"]
 
 
 def test_a_revision_rejected_while_it_was_being_revised_is_not_proposed_again(
@@ -477,7 +470,7 @@ def test_a_revision_rejected_while_it_was_being_revised_is_not_proposed_again(
         def ask(self, prompt: str) -> str:
             answer = super().ask(prompt)
             if len(self.asked) == 2:
-                reject(dashboard, dashboard.get(PAGE).text)
+                reject(dashboard)
             return answer
 
     model = RejectedMeanwhile()
@@ -499,11 +492,9 @@ def test_a_revision_rejected_while_it_was_being_revised_is_not_proposed_again(
 
     # It was asked to revise what waited then, and was not told of a rejection.
     assert "rejected" not in model.asked[-1]
-    page = dashboard.get(PAGE).text
-    conversation = part(page, "conversation")
-    assert "Shorter, as you asked." in conversation
-    assert "Revision: Rejected" in conversation
-    assert "Revision: Dropped" in conversation
+    page = look(dashboard, PAGE)
+    assert said_on(page)[-1] == ("model", "Shorter, as you asked.")
+    assert revisions_on(page) == ["rejected", "dropped"]
     assert difference_on(page) is None
     assert waiting_in(data_dir) == []
     assert "to measure." not in conversation_path(data_dir).read_text(encoding="utf-8")
@@ -536,5 +527,5 @@ def test_with_a_runner_a_message_is_answered_without_being_asked_for(
     said = say(dashboard, "Open with the towing tank.")
 
     assert "Open with the towing tank." in model.asked[0]
-    assert "Here is a first version." in part(said, "conversation")
+    assert said_on(said) == [("applicant", "Open with the towing tank."), ANSWERED]
     assert difference_on(said) is not None

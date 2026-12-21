@@ -1,11 +1,9 @@
-"""Registering a URL whose posting pages publish no structured record, through the HTTP surface.
+"""Registering a URL whose posting pages publish no structured record, through the API.
 
 Every page here is invented, as is every host.
 """
 
-import html
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +11,16 @@ import pytest
 import yaml
 from starlette.testclient import TestClient
 
-from conftest import Pages, RememberedCommits, ScriptedModel, register, try_again
+from conftest import (
+    Pages,
+    RememberedCommits,
+    ScriptedModel,
+    do,
+    hand_in_and_explore,
+    look,
+    refused_registration,
+    register,
+)
 
 CAREERS = "https://employer.example/careers/"
 OPENING = "https://employer.example/careers/opening/{}"
@@ -94,8 +101,8 @@ def test_posting_pages_without_a_structured_record_register_with_selectors(
     assert config["hops"] == [{"follow": r"/careers/opening/\d+", "render": "static"}]
     assert config["render"] == "static"
     assert "unfinished" not in config
-    assert "Cannot be polled" not in registered
-    assert "h1.opening" in registered
+    assert registered["source"]["not_pollable"] is None
+    assert "role: h1.opening" in registered["text"]
     assert [commit.message for commit in committer.commits] == ["Register Source example"]
 
 
@@ -125,9 +132,8 @@ def test_a_source_registered_with_selectors_can_be_polled_straight_away(
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS, proposed(SELECTORS)]
     register(dashboard, CAREERS, label="Example")
 
-    polled = dashboard.post("/sources/example/poll")
+    do(dashboard, "/api/sources/example/poll")
 
-    assert polled.status_code == 200
     researcher, engineer = kept(data_dir, "example")
     assert (researcher["role"], engineer["role"]) == ("Doctoral researcher", "Laboratory engineer")
     assert researcher["company"] == "Example GmbH"
@@ -199,9 +205,9 @@ def test_a_page_three_hops_on_that_only_links_onward_is_refused(
     serve_a_chain_of_three(network, "<html><body><a href='/five'>Openings</a></body></html>")
     model.answers = [*FOLLOWS, json.dumps({"follow": "/five$"})]
 
-    refused = register(dashboard, CHAIN.format("one"), label="Group")
+    why = refused_registration(dashboard, CHAIN.format("one"), label="Group")
 
-    assert "3 hops on, https://group.example/four still carries none" in refused
+    assert "3 hops on, https://group.example/four still carries none" in why
     assert "https://group.example/five" not in network.fetched
     assert not (data_dir / "sources").exists()
 
@@ -225,7 +231,7 @@ def test_posting_pages_that_need_a_browser_register_as_they_stood_when_the_wait_
     ]
 
     register(dashboard, CAREERS, label="Example")
-    dashboard.post("/sources/example/poll")
+    do(dashboard, "/api/sources/example/poll")
 
     config = read_source_file(data_dir, "example")["config"]
     assert config["render"] == "browser"
@@ -278,11 +284,11 @@ def test_selectors_that_fail_on_the_second_sampled_page_refuse_the_registration(
     )
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS] + [proposed(SELECTORS)] * 2
 
-    refused = html.unescape(register(dashboard, CAREERS, label="Example"))
+    why = refused_registration(dashboard, CAREERS, label="Example")
 
-    assert OPENING.format(2) in refused
-    assert "the page has no role: the selector 'h1.opening' found none" in refused
-    assert "Nothing was registered" in refused
+    assert OPENING.format(2) in why
+    assert "the page has no role: the selector 'h1.opening' found none" in why
+    assert "Nothing was registered" in why
     assert not (data_dir / "sources").exists()
     assert committer.commits == []
 
@@ -312,10 +318,10 @@ def test_an_answer_that_cannot_be_used_as_selectors_refuses_with_the_reason(
     serve_two_openings(network)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS, answer, answer]
 
-    refused = html.unescape(register(dashboard, CAREERS, label="Example"))
+    why = refused_registration(dashboard, CAREERS, label="Example")
 
-    assert reason in refused
-    assert "Nothing was registered" in refused
+    assert reason in why
+    assert "Nothing was registered" in why
     assert not (data_dir / "sources").exists()
 
 
@@ -332,15 +338,14 @@ def test_a_filter_rule_is_tried_on_a_posting_the_selectors_read(
     words = "only positions in Hafenstadt"
 
     register(dashboard, CAREERS, label="Example", rule=words)
-    dashboard.post("/sources/example/poll")
+    do(dashboard, "/api/sources/example/poll")
 
     assert read_source_file(data_dir, "example")["config"]["filters"] == [
         {"field": "location", "pattern": "Hafenstadt", "rule": words}
     ]
     assert "EX-1" in model.asked[3]
-    proposals = dashboard.get("/proposals").text
-    assert "Doctoral researcher" in proposals
-    assert "Laboratory engineer" not in proposals
+    proposals = do(dashboard, "/api/proposals/show")["proposals"]
+    assert [each["role"] for each in proposals] == ["Doctoral researcher"]
 
 
 def test_the_provenance_of_a_selectors_source_names_the_model(
@@ -353,7 +358,7 @@ def test_the_provenance_of_a_selectors_source_names_the_model(
 
     provenance = read_source_file(data_dir, "example")["config"]["provenance"]
     assert provenance["model"] == "scripted-model"
-    assert "scripted-model" in registered
+    assert registered["source"]["provenance"]["model"] == "scripted-model"
 
 
 def test_a_model_that_cannot_be_asked_for_selectors_refuses_as_it_does_for_a_hop(
@@ -362,10 +367,10 @@ def test_a_model_that_cannot_be_asked_for_selectors_refuses_as_it_does_for_a_hop
     serve_two_openings(network)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS]
 
-    refused = register(dashboard, CAREERS, label="Example")
+    why = refused_registration(dashboard, CAREERS, label="Example")
 
-    assert "could not be asked" in refused
-    assert "nothing was registered" in refused
+    assert "could not be asked" in why
+    assert "nothing was registered" in why
     assert not (data_dir / "sources").exists()
 
 
@@ -375,19 +380,22 @@ def test_a_registration_refused_over_selectors_is_kept_until_cleared_and_tried_a
     serve_two_openings(network)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS] + [proposed({"role": "h1.opening"})] * 2
 
-    refused = register(dashboard, CAREERS, label="Example", rule="only positions in Kiel")
+    ended = hand_in_and_explore(dashboard, CAREERS, "Example", rule="only positions in Kiel")
 
-    for path in ["/", "/sources", "/proposals", "/sources"]:
-        assert dashboard.get(path).status_code == 200
-    assert "selectors has no description" in dashboard.get("/sources").text
-    form = try_again(dashboard, refused)
-    assert f'value="{CAREERS}"' in form
-    assert 'value="Example"' in form
-    assert 'value="only positions in Kiel"' in form
-    clear = re.search(r'<form method="post" action="([^"]+/registrations/[^"]+)"', refused)
-    assert clear
-    dashboard.post(clear[1])
-    assert "selectors has no description" not in dashboard.get("/sources").text
+    assert isinstance(ended, dict)
+    seen = dashboard.post("/api/registrations/seen", json={"identifiers": [ended["identifier"]]})
+    assert seen.status_code == 204
+    for area in ("applications", "sources", "proposals"):
+        look(dashboard, f"/api/{area}")
+    [refused] = look(dashboard, "/api/sources")["registrations"]
+    assert refused["state"] == "refused"
+    assert "selectors has no description" in refused["said"]
+    assert refused["url"] == CAREERS
+    assert refused["label"] == "Example"
+    assert refused["rule"] == "only positions in Kiel"
+    cleared = do(dashboard, f"/api/registrations/{refused['identifier']}/clear")
+    assert cleared["registrations"] == []
+    assert look(dashboard, "/api/sources")["registrations"] == []
     assert not (data_dir / "sources").exists()
 
 
@@ -401,12 +409,12 @@ def test_selectors_that_read_the_same_role_off_both_sampled_pages_refuse_and_say
     serve_two_openings(network)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS] + [proposed(HEADER_AS_ROLE)] * 2
 
-    refused = html.unescape(register(dashboard, CAREERS, label="Example"))
+    why = refused_registration(dashboard, CAREERS, label="Example")
 
-    assert "read the same role, 'Careers at Example', off every page" in refused
-    assert OPENING.format(1) in refused
-    assert OPENING.format(2) in refused
-    assert "Nothing was registered" in refused
+    assert "read the same role, 'Careers at Example', off every page" in why
+    assert OPENING.format(1) in why
+    assert OPENING.format(2) in why
+    assert "Nothing was registered" in why
     assert not (data_dir / "sources").exists()
 
 
@@ -431,7 +439,7 @@ def test_after_a_failed_answer_the_model_is_asked_once_more_and_told_what_was_wr
     registered = register(dashboard, CAREERS, label="Example")
 
     assert read_source_file(data_dir, "example")["config"]["selectors"] == SELECTORS
-    assert "h1.opening" in registered
+    assert "role: h1.opening" in registered["text"]
     first, second = model.asked[2], model.asked[3]
     assert "the same role" not in first
     above, _, below = second.partition("content taken from the web")
@@ -462,12 +470,12 @@ def test_a_second_failure_refuses_with_its_own_reason_and_the_model_is_never_ask
         proposed({**SELECTORS, "description": "section"}),
     ]
 
-    refused = html.unescape(register(dashboard, CAREERS, label="Example"))
+    why = refused_registration(dashboard, CAREERS, label="Example")
 
-    assert f"do not read {OPENING.format(2)}" in refused
-    assert "the page has no description: the selector 'section.text' found none" in refused
-    assert "the same role" not in refused
-    assert "Nothing was registered" in refused
+    assert f"do not read {OPENING.format(2)}" in why
+    assert "the page has no description: the selector 'section.text' found none" in why
+    assert "the same role" not in why
+    assert "Nothing was registered" in why
     assert not (data_dir / "sources").exists()
     assert committer.commits == []
     assert len(model.asked) == 4

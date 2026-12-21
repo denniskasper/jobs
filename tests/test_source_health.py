@@ -1,16 +1,23 @@
-"""Source health: what the polls of a Source say about whether it still works, through the HTTP
-surface.
+"""Source health: what the polls of a Source say about whether it still works, through the
+API.
 
 Every page here is invented, as is every host.
 """
 
-import html
 from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
 
-from conftest import Pages, RememberedCommits, ScriptedModel, SettableClock
+from conftest import (
+    Answer,
+    Pages,
+    RememberedCommits,
+    ScriptedModel,
+    SettableClock,
+    do,
+    look,
+)
 from jobs.fetching import Response
 from jobs.web import create_app
 from test_polling import (
@@ -30,9 +37,15 @@ from test_polling import (
 EMPTY = "<html><body><h1>Open positions</h1><p>None at the moment.</p></body></html>"
 
 
-def shown(page: str) -> str:
-    """What a page says, with the markup's line breaks taken out of the sentences."""
-    return " ".join(page.split())
+def health_of(dashboard: TestClient, name: str) -> Answer:
+    """What a Source's page says about its health, which the Sources page has to say as well."""
+    health: Answer = look(dashboard, f"/api/sources/{name}")["health"]
+    [listed] = [each for each in look(dashboard, "/api/sources")["sources"] if each["name"] == name]
+    assert listed["health"] == health
+    return health
+
+
+HEALTHY = {"condition": "healthy", "reason": None}
 
 
 def test_a_source_that_finds_nothing_on_consecutive_polls_is_flagged_unhealthy(
@@ -42,12 +55,12 @@ def test_a_source_that_finds_nothing_on_consecutive_polls_is_flagged_unhealthy(
     network.serve(LISTING, EMPTY)
 
     for _ in range(3):
-        dashboard.post("/sources/hafenstadt/poll")
+        do(dashboard, "/api/sources/hafenstadt/poll")
 
-    assert "Unhealthy" in dashboard.get("/sources").text
-    page = shown(dashboard.get("/sources/hafenstadt").text)
-    assert "Unhealthy" in page
-    assert "no posting on 3 consecutive polls" in page.casefold()
+    assert health_of(dashboard, "hafenstadt") == {
+        "condition": "unhealthy",
+        "reason": "no Posting on 3 consecutive polls",
+    }
 
 
 def test_how_many_empty_polls_flag_a_source_is_set_in_its_config(
@@ -60,13 +73,13 @@ def test_how_many_empty_polls_flag_a_source_is_set_in_its_config(
     )
     network.serve(LISTING, EMPTY)
 
-    dashboard.post("/sources/hafenstadt/poll")
-    once = dashboard.get("/sources").text
-    dashboard.post("/sources/hafenstadt/poll")
-    twice = dashboard.get("/sources").text
+    do(dashboard, "/api/sources/hafenstadt/poll")
+    once = health_of(dashboard, "hafenstadt")
+    do(dashboard, "/api/sources/hafenstadt/poll")
+    twice = health_of(dashboard, "hafenstadt")
 
-    assert "Unhealthy" not in once
-    assert "Unhealthy" in twice
+    assert once["condition"] == "quiet"
+    assert twice["condition"] == "unhealthy"
 
 
 def test_a_quiet_source_is_told_apart_from_an_unhealthy_one(
@@ -75,13 +88,12 @@ def test_a_quiet_source_is_told_apart_from_an_unhealthy_one(
     write_source(data_dir, "hafenstadt", hops=False)
     network.serve(LISTING, EMPTY)
 
-    dashboard.post("/sources/hafenstadt/poll")
+    do(dashboard, "/api/sources/hafenstadt/poll")
 
-    page = shown(dashboard.get("/sources/hafenstadt").text)
-    assert "Quiet" in page
-    assert "Unhealthy" not in page
-    assert "flagged unhealthy after 3" in page
-    assert "Quiet" in dashboard.get("/sources").text
+    assert health_of(dashboard, "hafenstadt") == {
+        "condition": "quiet",
+        "reason": "no Posting on the last poll, flagged unhealthy after 3",
+    }
 
 
 def test_a_source_that_fails_to_fetch_is_flagged_at_once_and_the_error_is_shown(
@@ -90,14 +102,15 @@ def test_a_source_that_fails_to_fetch_is_flagged_at_once_and_the_error_is_shown(
     write_source(data_dir, "hafenstadt")
     network.serve(LISTING, 503)
 
-    dashboard.post("/sources/hafenstadt/poll")
+    do(dashboard, "/api/sources/hafenstadt/poll")
 
-    listed = shown(dashboard.get("/sources").text)
-    assert "Unhealthy" in listed
-    assert "503 Service Unavailable" in listed
-    page = shown(dashboard.get("/sources/hafenstadt").text)
-    assert "Unhealthy" in page
-    assert "503 Service Unavailable" in page
+    assert health_of(dashboard, "hafenstadt") == {
+        "condition": "unhealthy",
+        "reason": f"{LISTING} could not be fetched: the host answered 503 Service Unavailable",
+    }
+    assert look(dashboard, "/api/sources/hafenstadt")["poll"]["errors"] == [
+        {"url": LISTING, "reason": "the host answered 503 Service Unavailable"}
+    ]
 
 
 MOVED = "<html><body><h1>We have moved</h1></body></html>"
@@ -110,15 +123,13 @@ def test_a_selectors_source_with_a_page_that_yields_no_role_is_flagged_at_once(
     serve_two_openings(network)
     network.serve(OPENING.format(2), MOVED)
 
-    dashboard.post("/sources/example/poll")
+    do(dashboard, "/api/sources/example/poll")
 
-    assert "Unhealthy" in shown(dashboard.get("/sources").text)
-    page = html.unescape(shown(dashboard.get("/sources/example").text))
-    assert "Unhealthy" in page
-    assert (
-        "employer.example/careers/opening/2 could not be read: "
-        "the page has no role: the selector 'h1.opening' found none"
-    ) in page
+    assert health_of(dashboard, "example") == {
+        "condition": "unhealthy",
+        "reason": f"{OPENING.format(2)} could not be read: "
+        "the page has no role: the selector 'h1.opening' found none",
+    }
     assert [posting["role"] for posting in kept(data_dir, "example")] == ["Doctoral researcher"]
 
 
@@ -128,15 +139,12 @@ def test_a_selectors_source_that_is_read_again_is_no_longer_flagged(
     write_selectors_source(data_dir, "example")
     serve_two_openings(network)
     network.serve(OPENING.format(2), MOVED)
-    dashboard.post("/sources/example/poll")
+    do(dashboard, "/api/sources/example/poll")
     serve_two_openings(network)
 
-    dashboard.post("/sources/example/poll")
+    do(dashboard, "/api/sources/example/poll")
 
-    assert "Unhealthy" not in dashboard.get("/sources").text
-    page = dashboard.get("/sources/example").text
-    assert "Unhealthy" not in page
-    assert "Healthy" in page
+    assert health_of(dashboard, "example") == HEALTHY
 
 
 def test_a_malformed_structured_record_on_one_page_does_not_flag_its_source(
@@ -147,13 +155,11 @@ def test_a_malformed_structured_record_on_one_page_does_not_flag_its_source(
     network.serve(POSTING.format(1), page_of(record("Doctoral researcher", "HIT-1")))
     network.serve(POSTING.format(2), page_of(record("Laboratory engineer", validThrough="soon")))
 
-    dashboard.post("/sources/hafenstadt/poll")
+    do(dashboard, "/api/sources/hafenstadt/poll")
 
-    page = shown(dashboard.get("/sources/hafenstadt").text)
-    assert "not a date" in page
-    assert "Unhealthy" not in page
-    assert "Healthy" in page
-    assert "Unhealthy" not in dashboard.get("/sources").text
+    [error] = look(dashboard, "/api/sources/hafenstadt")["poll"]["errors"]
+    assert "not a date" in error["reason"]
+    assert health_of(dashboard, "hafenstadt") == HEALTHY
 
 
 def test_a_rate_limit_can_be_told_from_a_page_that_is_gone(
@@ -164,10 +170,10 @@ def test_a_rate_limit_can_be_told_from_a_page_that_is_gone(
     network.serve(LISTING, 429)
     network.serve("https://moved.example/jobs", 404)
 
-    dashboard.post("/poll")
+    do(dashboard, "/api/poll")
 
-    assert "rate limit" in dashboard.get("/sources/limited").text
-    assert "no longer there" in dashboard.get("/sources/moved").text
+    assert "rate limit" in health_of(dashboard, "limited")["reason"]
+    assert "no longer there" in health_of(dashboard, "moved")["reason"]
 
 
 def test_a_source_that_recovers_on_its_own_is_no_longer_flagged(
@@ -175,15 +181,12 @@ def test_a_source_that_recovers_on_its_own_is_no_longer_flagged(
 ) -> None:
     write_source(data_dir, "hafenstadt")
     network.serve(LISTING, 503)
-    dashboard.post("/sources/hafenstadt/poll")
+    do(dashboard, "/api/sources/hafenstadt/poll")
     serve_two_postings(network)
 
-    dashboard.post("/sources/hafenstadt/poll")
+    do(dashboard, "/api/sources/hafenstadt/poll")
 
-    page = dashboard.get("/sources/hafenstadt").text
-    assert "Unhealthy" not in page
-    assert "Healthy" in page
-    assert "Unhealthy" not in dashboard.get("/sources").text
+    assert health_of(dashboard, "hafenstadt") == HEALTHY
 
 
 def test_health_survives_a_restart(
@@ -197,7 +200,7 @@ def test_health_survives_a_restart(
     write_source(data_dir, "hafenstadt", hops=False)
     network.serve(LISTING, EMPTY)
     for _ in range(2):
-        dashboard.post("/sources/hafenstadt/poll")
+        do(dashboard, "/api/sources/hafenstadt/poll")
 
     restarted = TestClient(
         create_app(
@@ -209,11 +212,11 @@ def test_health_survives_a_restart(
             sleep=lambda seconds: None,
         )
     )
-    before = restarted.get("/sources").text
-    restarted.post("/sources/hafenstadt/poll")
+    before = health_of(restarted, "hafenstadt")
+    do(restarted, "/api/sources/hafenstadt/poll")
 
-    assert "Quiet" in before
-    assert "Unhealthy" in restarted.get("/sources").text
+    assert before["condition"] == "quiet"
+    assert health_of(restarted, "hafenstadt")["condition"] == "unhealthy"
 
 
 def test_every_source_shows_when_it_was_last_polled_and_what_it_found(
@@ -225,12 +228,15 @@ def test_every_source_shows_when_it_was_last_polled_and_what_it_found(
     serve_two_postings(network)
     network.serve("https://empty.example/jobs", EMPTY)
 
-    dashboard.post("/poll")
+    do(dashboard, "/api/poll")
 
-    listed = shown(dashboard.get("/sources").text)
-    assert "2026-09-18 09:30, 2 Postings" in listed
-    assert "2026-09-18 09:30, 0 Postings" in listed
-    assert "never" in listed
+    listed = look(dashboard, "/api/sources")["sources"]
+    polls = {each["name"]: each["poll"] for each in listed}
+    assert set(polls) == {"hafenstadt", "empty", "waiting"}
+    assert polls["hafenstadt"]["polled"] == polls["empty"]["polled"] == "2026-09-18T09:30:00Z"
+    assert (polls["hafenstadt"]["postings"], polls["empty"]["postings"]) == (2, 0)
+    assert polls["waiting"] is None
+    assert [each["name"] for each in listed if each["health"] is None] == ["waiting"]
 
 
 def test_a_poll_that_fails_outright_is_flagged_at_once(
@@ -243,11 +249,11 @@ def test_a_poll_that_fails_outright_is_flagged_at_once(
 
     monkeypatch.setattr(network, "fetch", fall_over)
 
-    dashboard.post("/sources/hafenstadt/poll")
+    do(dashboard, "/api/sources/hafenstadt/poll")
 
-    page = shown(dashboard.get("/sources/hafenstadt").text)
-    assert "Unhealthy" in page
-    assert "something nobody foresaw" in page
+    health = health_of(dashboard, "hafenstadt")
+    assert health["condition"] == "unhealthy"
+    assert "something nobody foresaw" in health["reason"]
 
 
 def test_a_poll_recorded_before_polls_were_counted_still_says_it_was_empty(
@@ -261,4 +267,4 @@ def test_a_poll_recorded_before_polls_were_counted_still_says_it_was_empty(
         encoding="utf-8",
     )
 
-    assert "Quiet" in dashboard.get("/sources").text
+    assert health_of(dashboard, "hafenstadt")["condition"] == "quiet"

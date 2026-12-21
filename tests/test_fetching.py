@@ -8,7 +8,6 @@ The tests at the end render the site in the real browser, where there is one: th
 and `playwright install --with-deps --only-shell chromium` brings it to any other machine.
 """
 
-import functools
 import json
 import socket
 import threading
@@ -19,12 +18,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from conftest import no_chromium
 from jobs.extraction import FilterRule, Hop, Render, Selectors, SourceConfig, Strategy
 from jobs.fetching import (
     Chromium,
     HttpNetwork,
     NetworkUnavailable,
-    NoBrowser,
     Ready,
     Response,
     Walked,
@@ -640,19 +639,6 @@ def test_rendering_is_paced_like_any_other_request(site: Site) -> None:
     )
 
     assert stopwatch.slept == [5.0, 5.0]
-
-
-@functools.cache
-def no_chromium() -> str | None:
-    """Why the real browser cannot be used on this machine, or None when it can."""
-    try:
-        Chromium(patience=0).render("http://127.0.0.1:1/", lambda response: True)
-    except NoBrowser as none:
-        return str(none)
-    except NetworkUnavailable:
-        # Nothing listens there, which only a browser that started could find out.
-        return None
-    return None
 
 
 @pytest.fixture

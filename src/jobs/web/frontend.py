@@ -24,6 +24,8 @@ class Frontend(StaticFiles):
     by the browser for good, and everything else is asked for again."""
 
     async def get_response(self, path: str, scope: Scope) -> Response:
+        if scope["method"] not in _READING and _NOT_PAGES.match(path):
+            raise HTTPException(404)
         if path == "favicon.ico":
             # Browsers and tools ask for this path whatever icon a page links.
             path = "static/favicon.svg"

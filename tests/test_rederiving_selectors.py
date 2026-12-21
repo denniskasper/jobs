@@ -1,19 +1,26 @@
 """Deriving the config of a selectors Source again, which keeps the selectors that still work,
-through the HTTP surface.
+through the API.
 
 Every page here is invented, as is every host.
 """
 
-import html
 import json
-import re
 from datetime import timedelta
 from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from conftest import Pages, RememberedCommits, ScriptedModel, SettableClock, register
-from test_rederivation import fields_of
+from conftest import (
+    Pages,
+    RememberedCommits,
+    ScriptedModel,
+    SettableClock,
+    do,
+    look,
+    refused,
+    register,
+)
+from test_rederivation import accept, changed
 from test_registering_by_selectors import (
     CAREERS,
     FOLLOW_TO_OPENINGS,
@@ -27,20 +34,12 @@ from test_registering_by_selectors import (
     serve_two_openings,
 )
 
-SAME_WAY = "reached and read the way they already are"
-
 
 def register_example(dashboard: TestClient, network: Pages, model: ScriptedModel) -> Path:
     serve_two_openings(network)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS, proposed(SELECTORS)]
     register(dashboard, CAREERS, label="Example")
     return Path("sources") / "example.yaml"
-
-
-def changed(page: str) -> list[str]:
-    """The lines of the difference a page shows that were removed or added."""
-    lines = [html.unescape(line).strip() for line in page.splitlines()]
-    return [line for line in lines if re.match(r"<(del|ins)[^>]*>[-+]", line)]
 
 
 def test_selectors_that_still_read_the_pages_are_kept_and_the_model_not_asked_for_new_ones(
@@ -51,11 +50,12 @@ def test_selectors_that_still_read_the_pages_are_kept_and_the_model_not_asked_fo
     clock.now += timedelta(days=30)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS]
 
-    derived = dashboard.post("/sources/example/rederive")
+    derived = do(dashboard, "/api/sources/example/rederive")
 
-    assert derived.status_code == 200
-    assert SAME_WAY in " ".join(derived.text.split())
-    assert all("derived:" in line for line in changed(derived.text))
+    assert derived["same_way"] is True
+    lines = changed(derived)
+    assert lines
+    assert all("derived:" in line for line in lines)
     assert len(model.asked) == asked + 2
 
 
@@ -68,11 +68,10 @@ def test_a_selector_corrected_by_hand_that_still_works_is_kept_as_written(
     file.write_text(written.replace("role: h1.opening", "role: main > h1"), encoding="utf-8")
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS]
 
-    derived = dashboard.post("/sources/example/rederive")
-    dashboard.post("/sources/example/rederive/accept", data=fields_of(derived.text))
+    derived = do(dashboard, "/api/sources/example/rederive")
+    accept(dashboard, "example", derived)
 
-    assert derived.status_code == 200
-    assert not any("h1" in line for line in changed(derived.text))
+    assert not any("h1" in line for line in changed(derived))
     config = read_source_file(data_dir, "example")["config"]
     assert config["selectors"] == {**SELECTORS, "role": "main > h1"}
     assert config["company"] == "Example GmbH"
@@ -97,22 +96,22 @@ def test_selectors_that_no_longer_work_are_replaced_and_the_difference_shows_old
     redesign_the_pages(network)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS, proposed({**SELECTORS, "role": "h1.title"})]
 
-    derived = dashboard.post("/sources/example/rederive")
+    derived = do(dashboard, "/api/sources/example/rederive")
 
-    lines = changed(derived.text)
-    assert any(line.startswith("<del") and "role: h1.opening" in line for line in lines)
-    assert any(line.startswith("<ins") and "role: h1.title" in line for line in lines)
+    lines = changed(derived)
+    assert any(line.startswith("-") and "role: h1.opening" in line for line in lines)
+    assert any(line.startswith("+") and "role: h1.title" in line for line in lines)
     assert not any("section.text" in line for line in lines)
-    assert SAME_WAY not in " ".join(derived.text.split())
+    assert derived["same_way"] is False
     assert file.read_text(encoding="utf-8") == written
 
-    dashboard.post("/sources/example/rederive/accept", data=fields_of(derived.text))
+    accept(dashboard, "example", derived)
 
     config = read_source_file(data_dir, "example")["config"]
     assert config["selectors"] == {**SELECTORS, "role": "h1.title"}
     assert committer.commits[-1].message == "Derive Source example again"
-    dashboard.post("/sources/example/poll")
-    assert "2 Postings" in " ".join(dashboard.get("/sources/example").text.split())
+    do(dashboard, "/api/sources/example/poll")
+    assert look(dashboard, "/api/sources/example")["poll"]["postings"] == 2
 
 
 def test_new_selectors_that_read_the_company_take_the_literal_company_out_of_the_config(
@@ -123,8 +122,8 @@ def test_new_selectors_that_read_the_company_take_the_literal_company_out_of_the
     selectors = {"role": "h1.title", "description": "section.text", "company": "h1.site"}
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS, proposed(selectors, company=None)]
 
-    derived = dashboard.post("/sources/example/rederive")
-    dashboard.post("/sources/example/rederive/accept", data=fields_of(derived.text))
+    derived = do(dashboard, "/api/sources/example/rederive")
+    accept(dashboard, "example", derived)
 
     config = read_source_file(data_dir, "example")["config"]
     assert config["selectors"] == selectors
@@ -143,13 +142,13 @@ def test_a_changed_hop_with_working_selectors_shows_the_hop_in_the_difference_an
     network.serve(moved.format(2), opening_page("Laboratory engineer", "EX-2"))
     model.answers = [json.dumps({"follow": r"/careers/position/\d+"}), POSITIONS]
 
-    derived = dashboard.post("/sources/example/rederive")
+    derived = do(dashboard, "/api/sources/example/rederive")
 
-    lines = changed(derived.text)
-    assert any(line.startswith("<del") and r"/careers/opening/\d+" in line for line in lines)
-    assert any(line.startswith("<ins") and r"/careers/position/\d+" in line for line in lines)
+    lines = changed(derived)
+    assert any(line.startswith("-") and r"/careers/opening/\d+" in line for line in lines)
+    assert any(line.startswith("+") and r"/careers/position/\d+" in line for line in lines)
     assert all("follow:" in line or "derived:" in line for line in lines)
-    assert SAME_WAY not in " ".join(derived.text.split())
+    assert derived["same_way"] is False
     assert len(model.asked) == asked + 2
 
 
@@ -173,8 +172,8 @@ def test_a_site_that_now_publishes_a_structured_record_moves_the_source_to_it(
     )
     model.answers = [FOLLOW_TO_OPENINGS]
 
-    derived = dashboard.post("/sources/example/rederive")
-    dashboard.post("/sources/example/rederive/accept", data=fields_of(derived.text))
+    derived = do(dashboard, "/api/sources/example/rederive")
+    accept(dashboard, "example", derived)
 
     config = read_source_file(data_dir, "example")["config"]
     assert config["strategy"] == "structured-record"
@@ -192,13 +191,11 @@ def test_new_selectors_that_cannot_be_made_to_work_refuse_and_leave_the_file_as_
     redesign_the_pages(network)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS] + [proposed(SELECTORS)] * 2
 
-    refused = dashboard.post("/sources/example/rederive")
+    why = refused(dashboard, "/api/sources/example/rederive")
 
-    assert refused.status_code == 422
-    words = html.unescape(refused.text)
-    assert "the page has no role: the selector 'h1.opening' found none" in words
-    assert "The Source was left as it is" in words
-    assert "registered" not in words
+    assert "the page has no role: the selector 'h1.opening' found none" in why
+    assert "The Source was left as it is" in why
+    assert "registered" not in why
     assert file.read_text(encoding="utf-8") == written
     assert len(model.asked) == asked + 4
 
@@ -221,8 +218,8 @@ def test_what_a_human_put_in_a_selectors_config_survives_new_selectors(
     redesign_the_pages(network)
     model.answers = [FOLLOW_TO_OPENINGS, POSITIONS, proposed({**SELECTORS, "role": "h1.title"})]
 
-    derived = dashboard.post("/sources/example/rederive")
-    dashboard.post("/sources/example/rederive/accept", data=fields_of(derived.text))
+    derived = do(dashboard, "/api/sources/example/rederive")
+    accept(dashboard, "example", derived)
 
     record = read_source_file(data_dir, "example")
     assert record["label"] == "Example"
@@ -241,8 +238,8 @@ def test_where_the_pages_came_to_need_a_browser_and_there_is_none_the_selectors_
     network.serve(OPENING.format(2), shell)
     model.answers = [FOLLOW_TO_OPENINGS, json.dumps({"browser": True})]
 
-    derived = dashboard.post("/sources/example/rederive")
-    dashboard.post("/sources/example/rederive/accept", data=fields_of(derived.text))
+    derived = do(dashboard, "/api/sources/example/rederive")
+    accept(dashboard, "example", derived)
 
     config = read_source_file(data_dir, "example")["config"]
     assert "needs a browser" in config["unfinished"]

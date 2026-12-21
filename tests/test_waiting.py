@@ -1,206 +1,118 @@
-"""What the pages show while a slow action runs: the forms that wait on the network or on the
-model say so, through the HTTP surface and, where there is one, in the real browser.
+"""What the pages show while something is slow, in the real browser: a button says that what it
+started is still going and cannot be pressed twice, and what goes on in the background shows
+itself once it is done, but never under the user's hands.
 
 Every page here is invented, as is every host.
 """
 
-import html
-import re
-import socket
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
-import uvicorn
-from playwright.sync_api import Page, Request, sync_playwright
-from starlette.applications import Starlette
+from playwright.sync_api import Page, expect
 from starlette.testclient import TestClient
 
-from conftest import Pages, RememberedCommits, ScriptedModel, SettableClock
-from jobs.web import create_app
-from test_fetching import no_chromium
-from test_rederivation import register_institute
-from test_sources import FOLLOW_TO_LISTING, FOLLOW_TO_POSTINGS
+from conftest import Pages, ScriptedModel, run_next_registration
+from test_rederivation import redesign_the_portal, register_institute
+from test_registrations import BAKERY, hand_in, registrations_on
+from test_sources import FOLLOW_TO_LISTING
+
+A_TURN = 3_000
 
 
-def busy_forms(page: str) -> dict[str, tuple[str, str]]:
-    """The label and the note of every form that says it is slow, by where it posts to."""
-    found = {}
-    for attributes in re.findall(r"<form\b([^>]*\bdata-busy=[^>]*)>", page):
-        said = dict(re.findall(r'([\w-]+)="([^"]*)"', attributes))
-        path = re.sub(r"^https?://[^/]+", "", said["action"])
-        found[path] = (
-            html.unescape(said["data-busy"]),
-            html.unescape(said.get("data-busy-note", "")),
-        )
-    return found
-
-
-def test_the_forms_that_wait_on_the_network_or_the_model_say_so(
-    dashboard: TestClient, network: Pages, model: ScriptedModel
-) -> None:
-    register_institute(dashboard, network, model)
-
-    on_sources = busy_forms(dashboard.get("/sources").text)
-    on_source = busy_forms(dashboard.get("/sources/hafenstadt").text)
-
-    # Not the Register form: it answers at once, and the exploring is done in the background.
-    assert on_sources == {
-        "/poll": (
+@pytest.mark.parametrize(
+    ("address", "button", "meanwhile", "said"),
+    [
+        (
+            "/sources",
+            "Poll all now",
             "Polling…",
             "Walking every enabled Source in turn. This can take a few minutes.",
         ),
-    }
-    assert on_source == {
-        "/sources/hafenstadt/poll": ("Polling…", ""),
-        "/sources/hafenstadt/rederive": (
+        ("/sources/hafenstadt", "Poll now", "Polling…", None),
+        (
+            "/sources/hafenstadt",
+            "Derive again",
             "Deriving…",
             "Exploring the site again. Nothing is written until you accept the difference.",
         ),
-    }
-
-
-DERIVE_AGAIN = "form[data-busy='Deriving…']"
-
-# The form's button and note as they stand, after an event the page would get from the browser.
-# A submit made here is only the event: nothing is sent, so the page stays to be looked at.
-AFTER = """([selector, event]) => {
-    const form = document.querySelector(selector);
-    const went = event === 'back'
-        ? window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))
-        : form.dispatchEvent(new SubmitEvent('submit', {bubbles: true, cancelable: true}));
-    const button = form.querySelector('button');
-    return {
-        went: went,
-        disabled: button.disabled,
-        label: button.textContent,
-        busy: button.getAttribute('aria-busy'),
-        note: (form.querySelector('[role="status"]')
-            || document.querySelector('[role="status"]')).textContent,
-    };
-}"""
-
-
-@contextmanager
-def in_the_browser(app: Starlette) -> Iterator[tuple[Page, str]]:
-    """A page of the real browser, and where the app is served for it."""
-    listening = socket.socket()
-    listening.bind(("127.0.0.1", 0))
-    origin = f"http://127.0.0.1:{listening.getsockname()[1]}"
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-    thread = threading.Thread(target=lambda: server.run(sockets=[listening]), daemon=True)
-    thread.start()
-    try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
-            yield browser.new_page(), origin
-            browser.close()
-    finally:
-        server.should_exit = True
-        thread.join(timeout=5.0)
-
-
-def test_a_rederivation_under_way_shows_that_it_is_and_ends_on_the_difference(
-    data_dir: Path,
-    clock: SettableClock,
+    ],
+)
+def test_what_waits_on_the_network_or_the_model_says_so_until_it_is_done(
+    page: Page,
+    dashboard: TestClient,
     network: Pages,
-    committer: RememberedCommits,
     model: ScriptedModel,
+    address: str,
+    button: str,
+    meanwhile: str,
+    said: str | None,
 ) -> None:
-    if reason := no_chromium():
-        pytest.skip(reason)
-    app = create_app(
-        data_dir=data_dir,
-        clock=clock,
-        network=network,
-        committer=committer,
-        model=model,
-        sleep=lambda seconds: None,
-    )
-    register_institute(TestClient(app), network, model)
-    model.answers = [FOLLOW_TO_LISTING, FOLLOW_TO_POSTINGS]
-    with in_the_browser(app) as (page, origin):
-        page.goto(f"{origin}/sources/hafenstadt")
-
-        waiting = {
-            "disabled": True,
-            "label": "Deriving…",
-            "busy": "true",
-            "note": "Exploring the site again. Nothing is written until you accept the difference.",
-        }
-        assert page.evaluate(AFTER, [DERIVE_AGAIN, "submit"]) == {"went": True, **waiting}
-        # A second submit while the first is under way is stopped.
-        assert page.evaluate(AFTER, [DERIVE_AGAIN, "submit"]) == {"went": False, **waiting}
-        # The back button brings a kept page back as it was left, and it must not stay busy.
-        assert page.evaluate(AFTER, [DERIVE_AGAIN, "back"]) == {
-            "went": True,
-            "disabled": False,
-            "label": "Derive again",
-            "busy": None,
-            "note": "",
-        }
-
-        page.click(f"{DERIVE_AGAIN} button")
-        page.wait_for_url(f"{origin}/sources/hafenstadt/rederive")
-        assert "The config, derived again" in page.content()
-
-
-POLL_ALL = "form[data-busy='Polling…']"
-
-
-def test_the_sources_page_reloads_itself_but_not_under_the_users_hands(
-    data_dir: Path,
-    clock: SettableClock,
-    network: Pages,
-    committer: RememberedCommits,
-    model: ScriptedModel,
-) -> None:
-    if reason := no_chromium():
-        pytest.skip(reason)
-    app = create_app(
-        data_dir=data_dir,
-        clock=clock,
-        network=network,
-        committer=committer,
-        model=model,
-        sleep=lambda seconds: None,
-    )
-    dashboard = TestClient(app)
     register_institute(dashboard, network, model)
+    let_go = threading.Event()
+    network.when_fetched = lambda url: None if let_go.wait(timeout=10) else None
+    page.goto(address)
+
+    page.get_by_role("button", name=button).click()
+
+    busy = page.get_by_role("button", name=meanwhile)
+    expect(busy).to_be_disabled()
+    expect(busy).to_have_attribute("aria-busy", "true")
+    if said:
+        expect(page.get_by_role("status")).to_have_text(said)
+
+    let_go.set()
+    expect(page.get_by_role("button", name=button)).to_be_enabled()
+    expect(busy).to_have_count(0)
+
+
+def test_the_sources_page_keeps_itself_up_to_date_but_not_under_the_users_hands(
+    page: Page, dashboard: TestClient
+) -> None:
     # Nothing runs this one, so it waits for as long as the test looks.
-    dashboard.post("/sources", data={"url": "https://anker.example/", "label": "Anker"})
-    with in_the_browser(app) as (page, origin):
-        asked_for: list[str] = []
+    hand_in(dashboard, BAKERY, label="Bakery")
+    page.clock.install()
+    page.goto("/sources")
+    going = page.locator("#registrations")
+    expect(going).to_contain_text("next in line")
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url))
+    # No model answers, so it ends refused.
+    run_next_registration(dashboard)
 
-        def remember(request: Request) -> None:
-            if request.is_navigation_request():
-                asked_for.append(request.url)
+    page.get_by_label("Label").fill("Ank")
+    page.clock.fast_forward(A_TURN)
+    assert asked == []
+    expect(going).to_contain_text("next in line")
 
-        page.on("request", remember)
-        # The page's own clock, so that a turn passes when the test says so.
-        page.clock.install(time=0)
-        # Held two seconds in, in seconds, before the first turn: no turn passes by itself. Held
-        # before the page loads, so that however long it takes cannot carry the clock past that.
-        page.clock.pause_at(2)
-        page.goto(f"{origin}/sources")
+    page.get_by_label("Label").blur()
+    page.clock.fast_forward(A_TURN)
+    expect(going).to_contain_text("Refused")
+    # Nothing else on the page was touched.
+    expect(page.get_by_label("Label")).to_have_value("Ank")
 
-        # With a field focused a turn passes, and with a busy form another: no reload.
-        page.focus("#label")
-        page.clock.run_for(3000)
-        page.evaluate("document.activeElement.blur()")
-        assert page.evaluate(AFTER, [POLL_ALL, "submit"])["busy"] == "true"
-        page.clock.run_for(3000)
-        assert page.evaluate(AFTER, [POLL_ALL, "back"])["busy"] is None
+    # Nothing is waiting any more, so no further turn asks.
+    page.wait_for_load_state("networkidle")
+    asked.clear()
+    page.clock.fast_forward(A_TURN)
+    page.clock.fast_forward(A_TURN)
+    assert asked == []
 
-        # Had one of the held turns reloaded the page, it would have been asked for by now.
-        assert asked_for == [f"{origin}/sources"]
 
-        with page.expect_navigation():
-            page.clock.run_for(3000)
+def test_a_registration_that_ends_in_a_source_stays_in_view_while_another_goes_on(
+    page: Page, dashboard: TestClient, network: Pages, model: ScriptedModel
+) -> None:
+    register_institute(dashboard, network, model)
+    redesign_the_portal(network)
+    model.answers = [FOLLOW_TO_LISTING]
+    hand_in(dashboard, BAKERY, label="Bakery")
+    hand_in(dashboard, "https://anker.example/", label="Anker")
+    page.clock.install()
+    page.goto("/sources")
+    going = page.locator("#registrations")
+    expect(going).to_contain_text("Bakery")
+    run_next_registration(dashboard)
 
-        assert asked_for[1] == f"{origin}/sources?by-itself=1"
-        # Only the server was to know: reloading by hand from here is looking.
-        assert page.url == f"{origin}/sources"
-        assert "Anker" in page.inner_text("#registrations")
+    for _ in range(3):
+        page.clock.fast_forward(A_TURN)
+        expect(going).to_contain_text("Refused")
+    assert len(registrations_on(dashboard)) == 2

@@ -1,0 +1,195 @@
+/* A desk for correspondence. The ground is the grey of recycled office paper; what is written on
+   is a white sheet; the writing is royal blue ink, and what is struck out is struck out in red
+   pencil. The lettering is the kind forms and file labels are set in, and only the Letter is set
+   like a letter.
+
+   This file holds the tokens and what a class cannot say. Everything else is a class where the
+   element is. Status colours are validated: separated for the colour-blind, and always with a
+   word beside them. */
+@import 'tailwindcss';
+@import './fonts.css';
+
+:root {
+  color-scheme: light;
+
+  --ground: #ECEDE7; /* recycled paper: the desk everything lies on */
+  --sheet: #FCFCFA; /* a white sheet: fields, the Letter, what is lifted off the desk */
+  --ink: #1A2238; /* blue-black, for what is read */
+  --ink-2: #454C5E; /* graphite */
+  --ink-3: #5E6575; /* graphite, lightly */
+  --hair: #CFD1C8;
+  --hair-soft: #E2E4DC;
+  --accent: #2338B8; /* royal blue ink: links, and what a Revision writes in */
+  --strike: #B3261E; /* red pencil: what a Revision strikes out, and what went wrong */
+
+  --st-interview: #0CA30C;
+  --st-waiting: #2A78D6;
+  --st-todo: #FAB219;
+  --st-todo-ring: #8A6000; /* relief for the amber, which is low in contrast on paper */
+
+  --lift: 0 1px 1px rgb(26 34 56 / 0.05), 0 12px 28px -16px rgb(26 34 56 / 0.24);
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+
+  --ground: #15171D;
+  --sheet: #1E2129;
+  --ink: #E6E8F0;
+  --ink-2: #B0B6C4;
+  --ink-3: #8A91A1;
+  --hair: #343946;
+  --hair-soft: #232731;
+  --accent: #9AABFF;
+  --strike: #FF8E7F;
+
+  --st-waiting: #3987E5;
+  --st-todo-ring: #FAB219;
+
+  --lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 28px -16px rgb(0 0 0 / 0.7);
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-paper: #fff;
+  --color-ground: var(--ground);
+  --color-sheet: var(--sheet);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-hair: var(--hair);
+  --color-hair-soft: var(--hair-soft);
+  --color-accent: var(--accent);
+  --color-strike: var(--strike);
+  --color-interview: var(--st-interview);
+  --color-waiting: var(--st-waiting);
+  --color-todo: var(--st-todo);
+  --color-todo-ring: var(--st-todo-ring);
+
+  --font-*: initial;
+  --font-label: 'Barlow Semi Condensed', 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  --font-text: 'Barlow', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-letter: 'Vollkorn', 'Iowan Old Style', Georgia, serif;
+  --font-code: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Seven steps. A field is never set smaller than `body` on a phone, which would zoom into it. */
+  --text-*: initial;
+  --text-fine: 13px;
+  --text-fine--line-height: 18px;
+  --text-small: 15px;
+  --text-small--line-height: 22px;
+  --text-body: 16px;
+  --text-body--line-height: 24px;
+  --text-letter: 17px;
+  --text-letter--line-height: 28px;
+  --text-name: 19px;
+  --text-name--line-height: 24px;
+  --text-title: 23px;
+  --text-title--line-height: 28px;
+  --text-lede: clamp(34px, 2.6vw + 23px, 56px);
+  --text-lede--line-height: 1.04;
+
+  --shadow-*: initial;
+  --shadow-lift: var(--lift);
+
+  --radius-*: initial;
+  --radius-sheet: 3px; /* paper has corners */
+  --radius-control: 8px;
+  --radius-full: 999px;
+
+  /* One column, then columns; then the three parts of an Application side by side. */
+  --breakpoint-*: initial;
+  --breakpoint-wide: 860px;
+  --breakpoint-desk: 1080px;
+  --breakpoint-broad: 1400px;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    background: var(--ground);
+  }
+
+  body {
+    @apply bg-ground font-text text-body text-ink antialiased;
+    font-synthesis: none;
+  }
+
+  a:not([class]) {
+    @apply text-accent underline decoration-1 underline-offset-2;
+  }
+
+  strong {
+    font-weight: 600;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* What a model writes is Markdown, and comes as HTML that no class can be put on. */
+@utility written-by-model {
+  & > * + * {
+    margin-top: 0.7em;
+  }
+  & ul,
+  & ol {
+    padding-left: 1.3em;
+    list-style: disc;
+  }
+  & ol {
+    list-style: decimal;
+  }
+  & li + li {
+    margin-top: 0.3em;
+  }
+  & code {
+    font-family: var(--font-code);
+    font-size: 0.9em;
+  }
+  & a {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  & h1,
+  & h2,
+  & h3 {
+    font-weight: 600;
+  }
+}
+
+/* The arrow a browser draws for `details` is replaced by one of ours. */
+@utility no-marker {
+  list-style: none;
+  &::-webkit-details-marker {
+    display: none;
+  }
+}
+
+/* Figures line up in columns. */
+@utility figures {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

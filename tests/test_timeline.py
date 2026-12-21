@@ -2,11 +2,9 @@
 says how many roles are still to do and how the sent ones stand. Every Application here is
 invented; the clock stands at 2026-09-18."""
 
-import re
-
 from starlette.testclient import TestClient
 
-from conftest import WriteApplication
+from conftest import WriteApplication, look
 
 
 def record(company: str, status: str, *history: tuple[str, str]) -> str:
@@ -42,24 +40,14 @@ def write_the_desk(write_application: WriteApplication) -> None:
     write_application("later/2026-06-01-engineer", record("Later KG", "todo"))
 
 
-def timeline_of(page: str) -> str:
-    match = re.search(r'<figure class="timeline">.*?</figure>', page, re.S)
-    assert match, "no Timeline on the page"
-    return match.group(0)
-
-
-def plain(html: str) -> str:
-    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
-
-
 def test_the_headline_says_how_many_roles_still_need_an_application(
     dashboard: TestClient, write_application: WriteApplication
 ) -> None:
     write_the_desk(write_application)
 
-    lede = re.search(r'<h1 class="lede">(.*?)</h1>', dashboard.get("/").text, re.S)
+    timeline = look(dashboard, "/api/applications")["timeline"]
 
-    assert lede and plain(lede.group(1)) == "Two roles still need an application."
+    assert timeline["headline"] == "Two roles still need an application."
 
 
 def test_one_role_left_is_said_in_the_singular(
@@ -67,7 +55,9 @@ def test_one_role_left_is_said_in_the_singular(
 ) -> None:
     write_application("next/2026-06-01-engineer", record("Next KG", "todo"))
 
-    assert "One role still needs an application." in dashboard.get("/").text
+    timeline = look(dashboard, "/api/applications")["timeline"]
+
+    assert timeline["headline"] == "One role still needs an application."
 
 
 def test_the_summary_says_how_the_sent_ones_stand(
@@ -75,32 +65,33 @@ def test_the_summary_says_how_the_sent_ones_stand(
 ) -> None:
     write_the_desk(write_application)
 
-    summary = re.search(r'<p class="summary">(.*?)</p>', dashboard.get("/").text, re.S)
+    timeline = look(dashboard, "/api/applications")["timeline"]
 
-    assert summary and plain(summary.group(1)) == (
+    assert timeline["summary"] == (
         "Four applications sent since July, and one more without a date. "
         "Three are still waiting for a reply, and Werft Nord reached interview. "
         "The other one is closed."
     )
 
 
-def test_every_application_sent_on_a_known_day_is_a_dot_that_opens_it(
+def test_every_application_sent_on_a_known_day_is_a_dot_that_names_it(
     dashboard: TestClient, write_application: WriteApplication
 ) -> None:
     write_the_desk(write_application)
 
-    timeline = timeline_of(dashboard.get("/").text)
+    page = look(dashboard, "/api/applications")
 
-    dots = re.findall(r'<a class="dot dot-(\w+)[^"]*" href="[^"]*/applications/([^"]+)"', timeline)
-    assert sorted(dots) == [
+    statuses = {row["folder"]: row["status"] for row in page["applications"]}
+    timeline = page["timeline"]
+    assert sorted((statuses[dot["folder"]], dot["folder"]) for dot in timeline["dots"]) == [
         ("closed", "acme/2026-06-01-engineer"),
         ("interview", "werft-nord/2026-06-01-engineer"),
         ("waiting", "hafenamt/2026-06-01-engineer"),
         ("waiting", "tuhh/2026-06-01-engineer"),
     ]
     # Only an interview is named beside its dot.
-    assert "Werft Nord" in plain(timeline)
-    assert "TUHH" not in re.sub(r'aria-label="[^"]*"|title="[^"]*"', "", timeline)
+    (named,) = [dot for dot in timeline["dots"] if dot["folder"].startswith("werft-nord/")]
+    assert timeline["labels"] == [{"text": "Werft Nord", "at": named["at"], "row": 1}]
 
 
 def test_the_axis_runs_from_the_month_of_the_first_one_sent_to_today(
@@ -108,9 +99,14 @@ def test_the_axis_runs_from_the_month_of_the_first_one_sent_to_today(
 ) -> None:
     write_the_desk(write_application)
 
-    timeline = timeline_of(dashboard.get("/").text)
+    months = look(dashboard, "/api/applications")["timeline"]["months"]
 
-    assert re.findall(r'<span class="month"[^>]*>(\w+)</span>', timeline) == ["Jul", "Aug", "Sep"]
+    assert [month["name"] for month in months] == ["Jul", "Aug", "Sep"]
+    # The axis begins with the first of July and ends today.
+    places = [month["at"] for month in months]
+    assert places[0] == 0
+    assert places == sorted(places)
+    assert places[-1] < 100
 
 
 def test_two_sent_on_the_same_day_stand_on_top_of_each_other(
@@ -121,12 +117,12 @@ def test_two_sent_on_the_same_day_stand_on_top_of_each_other(
             company, "waiting", ("todo", "2026-06-01"), ("waiting", "2026-09-01"),
         ))  # fmt: skip
 
-    timeline = timeline_of(dashboard.get("/").text)
+    timeline = look(dashboard, "/api/applications")["timeline"]
 
-    places = re.findall(r'style="--at: ([\d.]+)%; --row: (\d+)"', timeline)
-    assert len(places) == 2
-    assert places[0][0] == places[1][0]
-    assert sorted(row for _, row in places) == ["0", "1"]
+    lower, upper = sorted(timeline["dots"], key=lambda dot: dot["row"])
+    assert lower["at"] == upper["at"]
+    assert [lower["row"], upper["row"]] == [0, 1]
+    assert timeline["tallest"] == 2
 
 
 def test_with_nothing_sent_there_is_no_timeline(
@@ -134,10 +130,10 @@ def test_with_nothing_sent_there_is_no_timeline(
 ) -> None:
     write_application("next/2026-06-01-engineer", record("Next KG", "todo"))
 
-    page = dashboard.get("/").text
+    timeline = look(dashboard, "/api/applications")["timeline"]
 
-    assert "Nothing has been sent yet." in page
-    assert '<figure class="timeline">' not in page
+    assert timeline["summary"] == "Nothing has been sent yet."
+    assert timeline["dots"] == []
 
 
 def test_with_every_role_applied_for_the_headline_says_so(
@@ -147,7 +143,9 @@ def test_with_every_role_applied_for_the_headline_says_so(
         "TUHH", "waiting", ("todo", "2026-06-01"), ("waiting", "2026-07-03"),
     ))  # fmt: skip
 
-    page = dashboard.get("/").text
+    timeline = look(dashboard, "/api/applications")["timeline"]
 
-    assert "No role still needs an application." in page
-    assert "One application sent since July. It is still waiting for a reply." in plain(page)
+    assert timeline["headline"] == "No role still needs an application."
+    assert timeline["summary"] == (
+        "One application sent since July. It is still waiting for a reply."
+    )

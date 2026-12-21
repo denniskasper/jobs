@@ -1,17 +1,24 @@
 """Deriving a Source's config again, shown as a difference that a human accepts or rejects, through
-the HTTP surface.
+the API.
 
 Every page here is invented, as is every host.
 """
 
-import html
 import json
-import re
 from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from conftest import Pages, RememberedCommits, ScriptedModel, register
+from conftest import (
+    Answer,
+    Pages,
+    RememberedCommits,
+    ScriptedModel,
+    do,
+    look,
+    refused,
+    register,
+)
 from test_sources import (
     FOLLOW_TO_LISTING,
     FOLLOW_TO_POSTINGS,
@@ -44,11 +51,19 @@ def redesign_the_portal(network: Pages) -> None:
     network.serve(MOVED.format(102), posting_page("102", "Laboratory engineer", "F-26-102-K3"))
 
 
-def fields_of(page: str) -> dict[str, str]:
-    """What the hidden fields of the page's forms would send, with the line breaks a browser
-    sends them with."""
-    found = re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', page)
-    return {name: html.unescape(value).replace("\n", "\r\n") for name, value in found}
+def accept(dashboard: TestClient, name: str, derived: Answer) -> Answer:
+    """Accept what deriving a Source's config again came to."""
+    return do(
+        dashboard,
+        f"/api/sources/{name}/rederive/accept",
+        proposed=derived["proposed"],
+        base=derived["base"],
+    )
+
+
+def changed(derived: Answer) -> list[str]:
+    """The lines of the difference that were removed or added."""
+    return [line for line in derived["difference"] if line.startswith(("-", "+"))]
 
 
 def test_deriving_again_shows_the_new_config_as_a_difference_and_writes_nothing(
@@ -64,12 +79,14 @@ def test_deriving_again_shows_the_new_config_as_a_difference_and_writes_nothing(
     redesign_the_portal(network)
     model.answers = [FOLLOW_TO_LISTING, FOLLOW_TO_MOVED]
 
-    derived = dashboard.post("/sources/hafenstadt/rederive")
+    derived = do(dashboard, "/api/sources/hafenstadt/rederive")
 
-    assert derived.status_code == 200
-    lines = [html.unescape(line).strip() for line in derived.text.splitlines()]
-    assert any(re.match(r"<del[^>]*>-", line) and r"/jobs/posting/\d+" in line for line in lines)
-    assert any(re.match(r"<ins[^>]*>\+", line) and r"/careers/\d+" in line for line in lines)
+    lines = changed(derived)
+    assert any(line.startswith("-") and r"/jobs/posting/\d+" in line for line in lines)
+    assert any(line.startswith("+") and r"/careers/\d+" in line for line in lines)
+    assert derived["same_way"] is False
+    # The whole file is shown, and what stays of it as it is.
+    assert " label: Hafenstadt" in derived["difference"]
     assert file.read_text(encoding="utf-8") == written
     assert len(committer.commits) == commits
 
@@ -84,19 +101,19 @@ def test_an_accepted_config_takes_effect_and_is_committed(
     file = data_dir / register_institute(dashboard, network, model)
     redesign_the_portal(network)
     model.answers = [FOLLOW_TO_LISTING, FOLLOW_TO_MOVED]
-    derived = dashboard.post("/sources/hafenstadt/rederive")
+    derived = do(dashboard, "/api/sources/hafenstadt/rederive")
 
-    accepted = dashboard.post("/sources/hafenstadt/rederive/accept", data=fields_of(derived.text))
+    accepted = accept(dashboard, "hafenstadt", derived)
 
-    assert accepted.status_code == 200
+    assert accepted["text"] == derived["proposed"] == file.read_text(encoding="utf-8")
     config = read_source_file(data_dir, "hafenstadt")["config"]
     assert [hop["follow"] for hop in config["hops"]] == [
         r"portal\.example/jobs/list",
         r"/careers/\d+",
     ]
     assert committer.commits[-1].paths == [file]
-    dashboard.post("/sources/hafenstadt/poll")
-    assert "2 Postings" in " ".join(dashboard.get("/sources/hafenstadt").text.split())
+    do(dashboard, "/api/sources/hafenstadt/poll")
+    assert look(dashboard, "/api/sources/hafenstadt")["poll"]["postings"] == 2
 
 
 def test_a_config_that_is_not_accepted_leaves_the_source_untouched(
@@ -111,13 +128,12 @@ def test_a_config_that_is_not_accepted_leaves_the_source_untouched(
     commits = len(committer.commits)
     redesign_the_portal(network)
     model.answers = [FOLLOW_TO_LISTING, FOLLOW_TO_MOVED]
-    derived = dashboard.post("/sources/hafenstadt/rederive")
+    do(dashboard, "/api/sources/hafenstadt/rederive")
 
-    [rejecting] = re.findall(r'href="([^"]+)">Reject<', derived.text)
-    rejected = dashboard.get(rejecting)
+    # Rejecting it is going back to the Source's page.
+    rejected = look(dashboard, "/api/sources/hafenstadt")
 
-    assert rejected.status_code == 200
-    assert "<ins" not in rejected.text
+    assert rejected["text"] == written
     assert file.read_text(encoding="utf-8") == written
     assert len(committer.commits) == commits
 
@@ -131,9 +147,10 @@ def test_a_config_is_never_derived_again_without_being_asked_for(
     redesign_the_portal(network)
 
     for _ in range(4):
-        dashboard.post("/poll")
+        do(dashboard, "/api/poll")
 
-    assert "Unhealthy" in dashboard.get("/sources").text
+    [source] = look(dashboard, "/api/sources")["sources"]
+    assert source["health"]["condition"] == "unhealthy"
     assert len(model.asked) == asked
     assert file.read_text(encoding="utf-8") == written
 
@@ -155,8 +172,8 @@ def test_what_a_human_put_in_the_config_survives_deriving_it_again(
     redesign_the_portal(network)
     model.answers = [FOLLOW_TO_LISTING, FOLLOW_TO_MOVED]
 
-    derived = dashboard.post("/sources/hafenstadt/rederive")
-    dashboard.post("/sources/hafenstadt/rederive/accept", data=fields_of(derived.text))
+    derived = do(dashboard, "/api/sources/hafenstadt/rederive")
+    accept(dashboard, "hafenstadt", derived)
 
     record = read_source_file(data_dir, "hafenstadt")
     assert record["label"] == "Hafenstadt"
@@ -173,11 +190,10 @@ def test_a_source_that_cannot_be_derived_again_is_left_as_it_is(
     written = file.read_text(encoding="utf-8")
     network.serve(INSTITUTE, 404)
 
-    refused = dashboard.post("/sources/hafenstadt/rederive")
+    why = refused(dashboard, "/api/sources/hafenstadt/rederive")
 
-    assert refused.status_code == 422
-    assert "the Source was left as it is" in refused.text
-    assert "registered" not in refused.text
+    assert "the Source was left as it is" in why
+    assert "registered" not in why
     assert file.read_text(encoding="utf-8") == written
 
 
@@ -187,14 +203,18 @@ def test_a_config_derived_against_a_file_that_has_changed_since_is_not_accepted(
     file = data_dir / register_institute(dashboard, network, model)
     redesign_the_portal(network)
     model.answers = [FOLLOW_TO_LISTING, FOLLOW_TO_MOVED]
-    derived = dashboard.post("/sources/hafenstadt/rederive")
+    derived = do(dashboard, "/api/sources/hafenstadt/rederive")
     edited = file.read_text(encoding="utf-8").replace("interval: 1.0", "interval: 5.0")
     file.write_text(edited, encoding="utf-8")
 
-    refused = dashboard.post("/sources/hafenstadt/rederive/accept", data=fields_of(derived.text))
+    why = refused(
+        dashboard,
+        "/api/sources/hafenstadt/rederive/accept",
+        proposed=derived["proposed"],
+        base=derived["base"],
+    )
 
-    assert refused.status_code == 422
-    assert "has changed since" in refused.text
+    assert "has changed since" in why
     assert file.read_text(encoding="utf-8") == edited
 
 
@@ -205,10 +225,9 @@ def test_a_source_that_cannot_be_read_is_not_derived_again(
     file.parent.mkdir(parents=True)
     file.write_text("url: https://portal.example/jobs\n", encoding="utf-8")
 
-    refused = dashboard.post("/sources/broken/rederive")
+    why = refused(dashboard, "/api/sources/broken/rederive")
 
-    assert refused.status_code == 422
-    assert "fix it by hand first" in refused.text
+    assert "fix it by hand first" in why
     assert model.asked == []
 
 
@@ -217,12 +236,13 @@ def test_a_source_whose_config_stopped_short_can_be_polled_once_derived_to_the_e
 ) -> None:
     network.serve(LISTING, "<html><body><div id='app'></div></body></html>")
     model.answers = [json.dumps({"browser": True})]
-    register(dashboard, LISTING, label="Portal")
+    registered = register(dashboard, LISTING, label="Portal")
+    assert registered["source"]["not_pollable"] is not None
     serve_institute(network)
     model.answers = [FOLLOW_TO_POSTINGS]
 
-    derived = dashboard.post("/sources/portal/rederive")
-    dashboard.post("/sources/portal/rederive/accept", data=fields_of(derived.text))
+    derived = do(dashboard, "/api/sources/portal/rederive")
+    accepted = accept(dashboard, "portal", derived)
 
     assert "unfinished" not in read_source_file(data_dir, "portal")["config"]
-    assert "Cannot be polled" not in dashboard.get("/sources/portal").text
+    assert accepted["source"]["not_pollable"] is None

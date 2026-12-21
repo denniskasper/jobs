@@ -135,6 +135,13 @@ EXAMPLE_TLDS = frozenset({"example", "test", "invalid", "localhost"})
 EXAMPLE_DOMAINS = INVENTED_DOMAINS + ("example.ts.net",)
 
 
+def is_own_module(name: str) -> bool:
+    """Whether it is one of the engine's own modules, which are written like a hostname that starts
+    with the service's name."""
+    module = Path(__file__).parent.parent.joinpath("src", *name.split("."))
+    return module.with_suffix(".py").is_file() or (module / "__init__.py").is_file()
+
+
 def is_example_host(hostname: str) -> bool:
     hostname = hostname.lower().rstrip(".")
     return hostname.rsplit(".", 1)[-1] in EXAMPLE_TLDS or any(
@@ -184,7 +191,11 @@ def deployment_specifics(text: str) -> list[str]:
         for tailnet in (f"{label}.ts.net" for label in TAILNET.findall(text))
         if not is_example_host(tailnet)
     ]
-    found += [host for host in SERVICE_HOSTNAME.findall(text) if not is_example_host(host)]
+    found += [
+        host
+        for host in SERVICE_HOSTNAME.findall(text)
+        if not is_example_host(host) and not is_own_module(host)
+    ]
     for _, value in HOST_SETTING.findall(text):
         host = hostname_of(value)
         if host and not is_example_host(host):

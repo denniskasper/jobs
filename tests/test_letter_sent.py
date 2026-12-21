@@ -1,5 +1,5 @@
 """A Letter that was sent: once its Application is no longer `todo` it can be read and not
-changed, by nothing the page offers and by no request, until the Application is set back.
+changed, by no request, until the Application is set back.
 
 Every Application, Brief, body and answer here is invented.
 """
@@ -9,9 +9,18 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from conftest import PDF, RememberedCommits, ScriptedModel, WriteApplication, fetch_next_answer
+from conftest import (
+    PDF,
+    Answer,
+    RememberedCommits,
+    ScriptedModel,
+    WriteApplication,
+    do,
+    fetch_next_answer,
+    look,
+    refused,
+)
 from jobs.applications import Status
-from test_application_page import field_on
 from test_letter_answers import send_again
 from test_letter_revision import (
     ANSWER,
@@ -24,7 +33,6 @@ from test_letter_revision import (
     conversation_path,
     difference_on,
     letter_path,
-    part,
     write_brief,
 )
 from test_letter_steering import REVISED, SHORTER, a_first_revision_waits, say
@@ -45,8 +53,20 @@ REQUESTS: dict[str, dict[str, str]] = {
 
 
 def set_status(dashboard: TestClient, status: str) -> None:
-    changed = dashboard.post(f"{PAGE}/status", data={"status": status})
-    assert changed.status_code == 200
+    do(dashboard, f"{PAGE}/status", status=status)
+
+
+def read_only(status: str) -> str:
+    """Why a Letter is no longer changed once its Application is in `status`."""
+    return (
+        f"This Application is {Status(status).label}, so its Letter can be read and no longer "
+        "changed. Set it back to To do to revise the Letter."
+    )
+
+
+def outcomes_in(page: Answer) -> list[str | None]:
+    """What became of the Revision each message carried, message for message."""
+    return [message["revision"] for message in page["letter"]["messages"]]
 
 
 def everything_in(data_dir: Path) -> dict[Path, bytes]:
@@ -58,7 +78,7 @@ def a_letter_was_accepted(
     dashboard: TestClient, data_dir: Path, write_application: WriteApplication, model: ScriptedModel
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    accept(dashboard, dashboard.get(PAGE).text)
+    accept(dashboard)
 
 
 @pytest.mark.parametrize("status", LEFT)
@@ -73,17 +93,16 @@ def test_a_letter_that_was_sent_is_shown_with_its_conversation_and_nothing_to_ch
 
     set_status(dashboard, status)
 
-    page = dashboard.get(PAGE).text
-    assert "towing tanks are where I learned to measure" in part(page, "letter")
+    page = look(dashboard, PAGE)
+    assert page["letter"]["letter"] == BODY
     assert dashboard.get(f"{PAGE}/letter.pdf").content == PDF
-    conversation = part(page, "conversation")
-    assert "Here is a first version." in conversation
-    assert "Revision: Accepted" in conversation
-    assert 'name="body"' not in page
-    assert 'name="message"' not in page
-    for button in ("Ask for a first version", ">Accept<", ">Reject<", ">Send<", ">Send again<"):
-        assert button not in page
-    assert "no longer changed" in part(page, "letter")
+    answer = page["letter"]["messages"][-1]
+    assert answer["text"] == "Here is a first version. I left out the salary."
+    assert answer["revision"] == "accepted"
+    assert page["letter"]["read_only"] == read_only(status)
+    assert not page["letter"]["first_version_can_be_asked_for"]
+    assert not page["letter"]["revision_waits"]
+    assert not page["letter"]["unanswered"]
 
 
 @pytest.mark.parametrize("status", LEFT)
@@ -92,15 +111,16 @@ def test_without_a_letter_a_first_version_cannot_be_asked_for_once_the_status_ch
 ) -> None:
     write_application(FOLDER, RECORD)
     write_brief(data_dir)
-    assert "Ask for a first version" in dashboard.get(PAGE).text
+    before = look(dashboard, PAGE)
+    assert before["letter"]["first_version_can_be_asked_for"]
+    assert before["letter"]["read_only"] is None
 
     set_status(dashboard, status)
 
-    page = dashboard.get(PAGE).text
-    assert "There is no Letter" in part(page, "letter")
-    assert "Ask for a first version" not in page
-    assert 'name="body"' not in page
-    assert 'name="message"' not in page
+    page = look(dashboard, PAGE)
+    assert page["letter"]["letter"] == ""
+    assert not page["letter"]["first_version_can_be_asked_for"]
+    assert page["letter"]["read_only"] == read_only(status)
 
 
 @pytest.mark.parametrize("request_name", REQUESTS)
@@ -122,21 +142,19 @@ def test_every_request_to_change_a_sent_letter_is_refused_and_says_why(
         write_brief(data_dir)
         ask_for_a_first_version(dashboard)
         fetch_next_answer(dashboard)
-        assert ">Send again<" in dashboard.get(PAGE).text
+        assert look(dashboard, PAGE)["letter"]["unanswered"]
     else:
         a_first_revision_waits(dashboard, data_dir, write_application, model)
     set_status(dashboard, "closed")
     before, commits, asked = everything_in(data_dir), len(committer.commits), len(model.asked)
     model.answers.append(REVISED)
 
-    refused = dashboard.post(f"{PAGE}/letter/{request_name}", data=REQUESTS[request_name])
+    why = refused(dashboard, f"{PAGE}/letter/{request_name}", 422, **REQUESTS[request_name])
 
-    assert refused.status_code == 422
-    assert "This Application is Closed" in refused.text
-    assert "can be read and no longer changed" in refused.text
-    # Nor does the page that says so offer what it refused.
-    assert 'name="body"' not in refused.text
-    assert 'name="message"' not in refused.text
+    # What was not done, and then why.
+    assert why.startswith("Nothing was ")
+    assert why.endswith(f". {read_only('closed')}")
+    assert look(dashboard, PAGE)["letter"]["read_only"] == read_only("closed")
     fetch_next_answer(dashboard)
     assert len(model.asked) == asked
     assert everything_in(data_dir) == before
@@ -150,22 +168,19 @@ def test_a_revision_waiting_when_the_status_changed_is_shown_and_cannot_be_decid
     model: ScriptedModel,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    waiting = difference_on(dashboard.get(PAGE).text)
+    waiting = difference_on(look(dashboard, PAGE))
     assert waiting is not None
 
     set_status(dashboard, "waiting")
 
-    page = dashboard.get(PAGE).text
+    page = look(dashboard, PAGE)
     assert difference_on(page) == waiting
-    assert "Revision: Waiting" in part(page, "conversation")
-    assert "undecided" in part(page, "letter")
-    assert "until you accept" not in part(page, "letter")
-    assert ">Accept<" not in page
-    assert ">Reject<" not in page
-    assert 'name="body"' not in page
+    assert outcomes_in(page) == [None, "waiting"]
+    # Both together are what says that it stays undecided.
+    assert page["letter"]["revision_waits"]
+    assert page["letter"]["read_only"] == read_only("waiting")
     # Its preview is a way to read it, and changes nothing.
     assert dashboard.get(f"{PAGE}/letter/revision.pdf").content == PDF
-    assert "undecided" in part(dashboard.get(f"{PAGE}?view=preview").text, "letter")
     assert not letter_path(data_dir).exists()
 
 
@@ -179,12 +194,12 @@ def test_notes_and_the_address_of_a_sent_letter_can_still_be_saved(
     set_status(dashboard, "interview")
 
     saved = dashboard.post(
-        PAGE, data={"notes": "They called on Monday.", "address": "Am Beispielkai 7"}
+        PAGE, json={"notes": "They called on Monday.", "address": "Am Beispielkai 7"}
     )
 
     assert saved.status_code == 200
-    assert field_on(saved.text, "notes") == "They called on Monday."
-    assert field_on(saved.text, "address") == "Am Beispielkai 7"
+    assert saved.json()["notes"] == "They called on Monday."
+    assert saved.json()["address"] == "Am Beispielkai 7"
 
 
 def test_back_at_todo_the_letter_can_be_revised_as_before(
@@ -201,10 +216,10 @@ def test_back_at_todo_the_letter_can_be_revised_as_before(
     model.answers.append(REVISED)
     say(dashboard, "Make it shorter.")
     fetch_next_answer(dashboard)
-    page = dashboard.get(PAGE).text
+    page = look(dashboard, PAGE)
     assert difference_on(page) is not None
-    assert 'name="body"' in page
-    accept(dashboard, page)
+    assert page["letter"]["read_only"] is None
+    accept(dashboard)
     assert letter_path(data_dir).read_text(encoding="utf-8") == SHORTER + "\n"
 
 
@@ -219,7 +234,7 @@ def test_a_revision_that_waited_through_a_change_of_status_can_be_decided_back_a
 
     set_status(dashboard, "todo")
 
-    accept(dashboard, dashboard.get(PAGE).text)
+    accept(dashboard)
     assert letter_path(data_dir).read_text(encoding="utf-8") == BODY + "\n"
 
 
@@ -240,15 +255,17 @@ def test_an_answer_asked_for_before_the_status_changed_is_not_fetched(
 
     assert model.asked == []
     assert conversation_path(data_dir).read_bytes() == before
-    page = dashboard.get(PAGE).text
-    conversation = part(page, "conversation")
-    assert "No answer came: the Application was Waiting when its turn came" in conversation
-    assert ">Send again<" not in page
+    page = look(dashboard, PAGE)
+    assert page["letter"]["unanswered"]
+    assert page["letter"]["reason"] == (
+        "the Application was Waiting when its turn came, so no model was asked"
+    )
+    assert page["letter"]["read_only"] == read_only("waiting")
     # The message is still there to be sent again once the Letter can be revised.
     set_status(dashboard, "todo")
-    send_again(dashboard, dashboard.get(PAGE).text)
+    send_again(dashboard)
     fetch_next_answer(dashboard)
-    assert difference_on(dashboard.get(PAGE).text) is not None
+    assert difference_on(look(dashboard, PAGE)) is not None
 
 
 def test_an_answer_that_comes_after_the_status_changed_is_not_kept(
@@ -260,7 +277,7 @@ def test_an_answer_that_comes_after_the_status_changed_is_not_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     a_first_revision_waits(dashboard, data_dir, write_application, model)
-    waiting = difference_on(dashboard.get(PAGE).text)
+    waiting = difference_on(look(dashboard, PAGE))
     say(dashboard, "Make it shorter.")
     model.answers.append(REVISED)
     ask = model.ask
@@ -279,10 +296,12 @@ def test_an_answer_that_comes_after_the_status_changed_is_not_kept(
     assert [each.message for each in committer.commits[commits:]] == [
         f"Change Status of {FOLDER} from todo to waiting"
     ]
-    page = dashboard.get(PAGE).text
+    page = look(dashboard, PAGE)
     # The Revision that waited is the one that still does.
     assert difference_on(page) == waiting
-    assert "the Application was Waiting when the answer came" in part(page, "conversation")
+    assert page["letter"]["reason"] == (
+        "the Application was Waiting when the answer came, which was not kept"
+    )
 
 
 def test_an_empty_message_about_a_sent_letter_is_refused_for_the_status(
@@ -294,7 +313,6 @@ def test_an_empty_message_about_a_sent_letter_is_refused_for_the_status(
     a_letter_was_accepted(dashboard, data_dir, write_application, model)
     set_status(dashboard, "waiting")
 
-    refused = dashboard.post(f"{PAGE}/letter/say", data={"message": " "})
+    why = refused(dashboard, f"{PAGE}/letter/say", message=" ")
 
-    assert refused.status_code == 422
-    assert "can be read and no longer changed" in refused.text
+    assert why == f"Nothing was asked. {read_only('waiting')}"

@@ -5,9 +5,10 @@ import os
 import shutil
 from pathlib import Path
 
+import httpx2
 from starlette.testclient import TestClient
 
-from conftest import RememberedCommits
+from conftest import RememberedCommits, do, look, refused
 
 RESUME = b"%PDF-1.7 an invented resume"
 CERTIFICATES = b"%PDF-1.7 an invented certificate bundle"
@@ -16,11 +17,26 @@ NORDWIND = "nordwind-robotics/2026-09-18-simulation-engineer"
 HELIOS = "helios-antriebe/2026-09-18-test-engineer"
 
 
-def add_document(dashboard: TestClient, name: str, content: bytes, *, called: str = "") -> None:
+def add_document(
+    dashboard: TestClient, filename: str, content: bytes, name: str = ""
+) -> httpx2.Response:
     added = dashboard.post(
-        "/documents", files={"file": (name, content, "application/pdf")}, data={"name": called}
+        "/api/documents",
+        files={"file": (filename, content, "application/pdf")},
+        data={"name": name},
     )
     assert added.status_code == 200, added.text
+    return added
+
+
+def refused_document(dashboard: TestClient, filename: str, content: bytes, name: str = "") -> str:
+    """Try to add a shared Document, which has to be refused, and give back why."""
+    refusal = dashboard.post(
+        "/api/documents", files={"file": (filename, content)}, data={"name": name}
+    )
+    assert refusal.status_code == 422, refusal.text
+    why: str = refusal.json()["detail"]
+    return why
 
 
 def stored(data_dir: Path) -> list[Path]:
@@ -28,14 +44,12 @@ def stored(data_dir: Path) -> list[Path]:
 
 
 def create_nordwind(dashboard: TestClient, data_dir: Path) -> Path:
-    dashboard.post(
-        "/applications", data={"company": "Nordwind Robotics", "role": "Simulation Engineer"}
-    )
+    do(dashboard, "/api/applications", company="Nordwind Robotics", role="Simulation Engineer")
     return data_dir / "applications" / NORDWIND
 
 
 def create_helios(dashboard: TestClient, data_dir: Path) -> Path:
-    dashboard.post("/applications", data={"company": "Helios Antriebe", "role": "Test Engineer"})
+    do(dashboard, "/api/applications", company="Helios Antriebe", role="Test Engineer")
     return data_dir / "applications" / HELIOS
 
 
@@ -52,10 +66,16 @@ def test_a_shared_document_added_twice_is_stored_once(
 def test_the_added_document_is_listed_with_its_hash(dashboard: TestClient) -> None:
     add_document(dashboard, "resume.pdf", RESUME)
 
-    page = dashboard.get("/documents")
-
-    assert "resume.pdf" in page.text
-    assert hashlib.sha256(RESUME).hexdigest() in page.text
+    assert look(dashboard, "/api/documents") == {
+        "documents": [
+            {
+                "name": "resume.pdf",
+                "content_hash": hashlib.sha256(RESUME).hexdigest(),
+                "size": len(RESUME),
+            }
+        ],
+        "problem": None,
+    }
 
 
 def test_creating_an_application_links_the_shared_documents_instead_of_copying_them(
@@ -107,7 +127,7 @@ def test_the_links_do_not_depend_on_where_the_data_directory_is(
 def test_a_document_added_under_its_own_name_can_be_linked_in_under_another(
     dashboard: TestClient, data_dir: Path
 ) -> None:
-    add_document(dashboard, "cv-final-v7.pdf", RESUME, called="resume.pdf")
+    add_document(dashboard, "cv-final-v7.pdf", RESUME, name="resume.pdf")
 
     folder = create_nordwind(dashboard, data_dir)
 
@@ -120,7 +140,7 @@ def test_a_new_version_reaches_new_applications_and_leaves_sent_ones_alone(
 ) -> None:
     add_document(dashboard, "resume.pdf", RESUME)
     nordwind = create_nordwind(dashboard, data_dir)
-    dashboard.post(f"/applications/{NORDWIND}/status", data={"status": "waiting"})
+    do(dashboard, f"/api/applications/{NORDWIND}/status", status="waiting")
 
     add_document(dashboard, "resume.pdf", b"%PDF-1.7 a revised invented resume")
     helios = create_helios(dashboard, data_dir)
@@ -138,7 +158,7 @@ def test_a_document_unique_to_one_application_stays_an_ordinary_file(
     letter.write_bytes(b"%PDF-1.7 an invented cover letter")
 
     helios = create_helios(dashboard, data_dir)
-    dashboard.post(f"/applications/{NORDWIND}/status", data={"status": "waiting"})
+    do(dashboard, f"/api/applications/{NORDWIND}/status", status="waiting")
 
     assert letter.is_file() and not letter.is_symlink()
     assert not (helios / "cover-letter.pdf").exists()
@@ -155,7 +175,8 @@ def test_removing_an_application_leaves_the_documents_of_the_others_whole(
     shutil.rmtree(nordwind)
 
     assert (helios / "resume.pdf").read_bytes() == RESUME
-    assert "Helios Antriebe" in dashboard.get("/").text
+    (listed,) = look(dashboard, "/api/applications")["applications"]
+    assert listed["folder"] == HELIOS
     create_nordwind(dashboard, data_dir)
     assert (nordwind / "resume.pdf").read_bytes() == RESUME
 
@@ -185,19 +206,16 @@ def test_nothing_writes_a_manifest(dashboard: TestClient, data_dir: Path) -> Non
 def test_a_document_without_a_usable_filename_is_refused(
     dashboard: TestClient, data_dir: Path
 ) -> None:
-    for name in (
-        "../escaped.pdf",
-        "application.yaml",
-        "posting.yaml",
-        "letter.md",
-        "conversation.yaml",
-        ".hidden",
+    for name, problem in (
+        ("../escaped.pdf", "has to be a plain filename, without a folder"),
+        ("application.yaml", "cannot be application.yaml, which an Application keeps for itself"),
+        ("posting.yaml", "cannot be posting.yaml, which an Application keeps for itself"),
+        ("letter.md", "cannot be letter.md, which an Application keeps for itself"),
+        ("conversation.yaml", "cannot be conversation.yaml, which an Application keeps for itself"),
+        (".hidden", "has to start with a letter or digit and hold no control characters"),
     ):
-        refused = dashboard.post(
-            "/documents", files={"file": ("resume.pdf", RESUME)}, data={"name": name}
-        )
-        assert refused.status_code == 422
-        assert "Not added." in refused.text
+        why = refused_document(dashboard, "resume.pdf", RESUME, name=name)
+        assert why == f"The filename {problem}."
 
     assert not (data_dir / "documents").exists()
 
@@ -208,22 +226,24 @@ def test_an_application_is_not_created_while_the_shared_documents_cannot_be_read
     add_document(dashboard, "resume.pdf", RESUME)
     stored(data_dir)[0].unlink()
 
-    refused = dashboard.post(
-        "/applications", data={"company": "Nordwind Robotics", "role": "Simulation Engineer"}
+    why = refused(
+        dashboard, "/api/applications", company="Nordwind Robotics", role="Simulation Engineer"
     )
 
-    assert refused.status_code == 422
-    assert "the store does not hold" in refused.text
+    stored_as = f"{hashlib.sha256(RESUME).hexdigest()}.pdf"
+    problem = f"resume.pdf in shared.yaml names {stored_as}, which the store does not hold"
+    assert why == (
+        f"{NORDWIND} was not created, because the shared Documents cannot be linked into it: "
+        f"{problem}. Fix that by hand first."
+    )
     assert not (data_dir / "applications").exists()
-    assert "the store does not hold" in dashboard.get("/documents").text
+    assert look(dashboard, "/api/documents") == {"documents": [], "problem": problem}
 
 
 def test_a_name_too_long_for_a_filename_is_refused(dashboard: TestClient, data_dir: Path) -> None:
-    refused = dashboard.post(
-        "/documents", files={"file": ("resume.pdf", RESUME)}, data={"name": "r" * 252 + ".pdf"}
-    )
+    why = refused_document(dashboard, "resume.pdf", RESUME, name="r" * 252 + ".pdf")
 
-    assert refused.status_code == 422
+    assert why == "The filename is longer than the 255 bytes a filename can have."
     assert not (data_dir / "documents").exists()
 
 
@@ -257,7 +277,7 @@ def test_links_left_uncommitted_go_with_the_next_change_to_the_application(
     folder = create_nordwind(dashboard, data_dir)
     (folder / "notes-link").symlink_to("application.yaml")
 
-    dashboard.post(f"/applications/{NORDWIND}/status", data={"status": "waiting"})
+    do(dashboard, f"/api/applications/{NORDWIND}/status", status="waiting")
 
     assert sorted(committer.commits[-1].paths) == [
         folder / "application.yaml",

@@ -22,7 +22,7 @@ import { Refused, Refusing } from '../ui/refusal'
 import { Loaded } from './loaded'
 
 /** The list as it was shown, which is another thing than the list looked at. */
-export const SHOWN = ['proposals shown'] as const
+const SHOWN = ['proposals shown'] as const
 
 interface Shown {
   listing: Listing

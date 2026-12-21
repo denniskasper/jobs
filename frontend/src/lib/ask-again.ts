@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent } from 'react'
 const EVERY = 3_000
 
 /** Whether the user's hands are on the page, which nothing may then move under them. */
-export function handsOn(): boolean {
+function handsOn(): boolean {
   return (
     document.activeElement?.matches('input, textarea') === true ||
     document.querySelector('details[open][data-by-hand]') !== null

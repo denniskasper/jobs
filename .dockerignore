@@ -27,8 +27,9 @@ venv/
 .coverage
 htmlcov/
 
-# Node
-node_modules/
+# Node, and what is built with it: the image builds its own
+**/node_modules/
+**/dist/
 
 # Local config and secrets
 .env

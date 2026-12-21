@@ -1,3 +1,13 @@
+# The pages, built once and carried over as plain files: node is in this stage alone.
+FROM node:24-slim AS frontend
+
+WORKDIR /frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend ./
+RUN npm run build
+
 FROM python:3.14-slim AS runtime
 
 # git is a runtime dependency: every mutation of the store ends in a commit, and the store
@@ -53,14 +63,17 @@ COPY pyproject.toml LICENSE ./
 COPY src ./src
 RUN pip install --no-cache-dir --root-user-action=ignore .
 
+# Last, so that a change to the pages reinstalls nothing.
+COPY --from=frontend /frontend/dist ./frontend
+
 USER app
 
 # FORWARDED_ALLOW_IPS is uvicorn's own variable. Behind Traefik the service is reached over plain
 # HTTP and only the X-Forwarded-Proto header says the visitor came by HTTPS; trusted from
-# localhost alone, the default, every generated URL comes out as http:// and the browser refuses
-# the stylesheet as mixed content. Any sender is trusted because the port is not published: the
-# router is the only thing that can reach it.
+# localhost alone, the default, a redirect would lead to http://. Any sender is trusted because the
+# port is not published: the router is the only thing that can reach it.
 ENV DATA_DIR=/data \
+    FRONTEND_DIR=/app/frontend \
     HOST=0.0.0.0 \
     PORT=8000 \
     FORWARDED_ALLOW_IPS=* \

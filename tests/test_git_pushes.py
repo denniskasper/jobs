@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from conftest import SettableClock, git
+from conftest import SettableClock, do, git, look
 from jobs.commits import GitCommitter
 from jobs.fetching import Offline
 from jobs.models import NoModel
@@ -59,19 +59,17 @@ def dashboard(data_dir: Path, origin: Origin, clock: SettableClock) -> TestClien
 
 
 def create(dashboard: TestClient) -> None:
-    created = dashboard.post(
-        "/applications",
-        data={"company": "Nordwind Robotics", "role": "Simulation Engineer"},
-        follow_redirects=False,
-    )
-    assert created.status_code == 303
+    do(dashboard, "/api/applications", company="Nordwind Robotics", role="Simulation Engineer")
 
 
 def move_to_waiting(dashboard: TestClient) -> None:
-    moved = dashboard.post(
-        f"/applications/{FOLDER}/status", data={"status": "waiting"}, follow_redirects=False
-    )
-    assert moved.status_code == 303
+    do(dashboard, f"/api/applications/{FOLDER}/status", status="waiting")
+
+
+def not_pushed(dashboard: TestClient) -> str | None:
+    """What every page says about commits the data repository lacks."""
+    why: str | None = look(dashboard, "/api/shell")["not_pushed"]
+    return why
 
 
 def test_a_committed_mutation_reaches_the_data_repository(
@@ -83,7 +81,7 @@ def test_a_committed_mutation_reaches_the_data_repository(
         CREATED,
         "Start the data repository",
     ]
-    assert "Not pushed." not in dashboard.get("/").text
+    assert not_pushed(dashboard) is None
 
 
 def test_a_push_that_fails_leaves_the_mutation_standing_and_is_reported(
@@ -95,9 +93,9 @@ def test_a_push_that_fails_leaves_the_mutation_standing_and_is_reported(
 
     assert git(data_dir, "log", "-1", "--format=%s") == f"{CREATED}\n"
     assert git(data_dir, "status", "--porcelain") == ""
-    page = dashboard.get("/")
-    assert "Nordwind Robotics" in page.text
-    assert "Not pushed." in page.text
+    (listed,) = look(dashboard, "/api/applications")["applications"]
+    assert listed["folder"] == FOLDER
+    assert not_pushed(dashboard)
 
 
 def test_the_next_push_that_succeeds_carries_the_commits_left_behind(
@@ -114,7 +112,7 @@ def test_the_next_push_that_succeeds_carries_the_commits_left_behind(
         CREATED,
         "Start the data repository",
     ]
-    assert "Not pushed." not in dashboard.get("/").text
+    assert not_pushed(dashboard) is None
 
 
 def test_a_data_repository_that_has_moved_ahead_is_reported_and_not_overwritten(
@@ -133,7 +131,7 @@ def test_a_data_repository_that_has_moved_ahead_is_reported_and_not_overwritten(
         "Start the data repository",
     ]
     assert git(data_dir, "log", "-1", "--format=%s") == f"{CREATED}\n"
-    assert "has commits this server does not have" in dashboard.get("/").text
+    assert "has commits this server does not have" in (not_pushed(dashboard) or "")
 
 
 def test_commits_left_behind_by_an_earlier_run_are_pushed_without_a_new_mutation(

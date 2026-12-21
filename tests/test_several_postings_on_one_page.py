@@ -1,18 +1,17 @@
 """A careers page that lists its few positions on the one page, with no posting pages behind
-them, through the HTTP surface.
+them, through the API.
 
 Every page here is invented, as is every host.
 """
 
-import html
 import json
 from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from conftest import Pages, ScriptedModel, register
+from conftest import Pages, ScriptedModel, do, look, refused_registration, register
 from test_registering_by_selectors import POSITIONS, kept, proposed, read_source_file
-from test_source_health import shown
+from test_source_health import health_of
 
 CAREERS = "https://tidewater.example/work-with-us"
 
@@ -73,9 +72,9 @@ def test_its_postings_are_three_files_and_a_second_poll_writes_over_the_same_thr
 ) -> None:
     registered_careers_page(dashboard, network, model)
 
-    dashboard.post("/sources/tidewater/poll")
+    do(dashboard, "/api/sources/tidewater/poll")
     files = sorted((data_dir / "postings" / "tidewater").glob("*.yaml"))
-    dashboard.post("/sources/tidewater/poll")
+    do(dashboard, "/api/sources/tidewater/poll")
 
     assert sorted((data_dir / "postings" / "tidewater").glob("*.yaml")) == files
     postings = kept(data_dir, "tidewater")
@@ -95,7 +94,7 @@ def test_a_listing_reached_through_a_hop_never_gives_its_url_to_its_only_posting
     model.answers = [follow, POSITIONS, proposed(SELECTORS, company=COMPANY)]
     register(dashboard, home, label="Tidewater")
 
-    dashboard.post("/sources/tidewater/poll")
+    do(dashboard, "/api/sources/tidewater/poll")
 
     [posting] = kept(data_dir, "tidewater")
     assert posting["identity"]["by"] == "content"
@@ -108,11 +107,10 @@ def test_items_that_all_carry_the_same_role_fail_the_proposed_selectors(
     kind_as_role = {**SELECTORS, "role": ".kind"}
     model.answers = [POSITIONS] + [proposed(kind_as_role, company=COMPANY)] * 2
 
-    refused = html.unescape(register(dashboard, CAREERS, label="Tidewater"))
+    why = refused_registration(dashboard, CAREERS, label="Tidewater")
 
-    assert "read the same role, 'Vacancy', off all 3 Postings" in refused
-    assert CAREERS in refused
-    assert "Nothing was registered" in refused
+    assert f"read the same role, 'Vacancy', off all 3 Postings on {CAREERS}" in why
+    assert "Nothing was registered" in why
     assert not (data_dir / "sources").exists()
     assert len(model.asked) == 3
 
@@ -123,16 +121,16 @@ def test_a_page_where_item_matches_nothing_is_quiet_and_in_time_unhealthy(
     registered_careers_page(dashboard, network, model)
     network.serve(CAREERS, careers_page())
 
-    dashboard.post("/sources/tidewater/poll")
-    once = shown(dashboard.get("/sources/tidewater").text)
-    dashboard.post("/sources/tidewater/poll")
-    dashboard.post("/sources/tidewater/poll")
-    thrice = shown(dashboard.get("/sources/tidewater").text)
+    do(dashboard, "/api/sources/tidewater/poll")
+    once = health_of(dashboard, "tidewater")
+    errors = look(dashboard, "/api/sources/tidewater")["poll"]["errors"]
+    do(dashboard, "/api/sources/tidewater/poll")
+    do(dashboard, "/api/sources/tidewater/poll")
+    thrice = health_of(dashboard, "tidewater")
 
-    assert "Quiet" in once
-    assert "Unhealthy" not in once
-    assert "could not be read" not in once
-    assert "Unhealthy" in thrice
+    assert once["condition"] == "quiet"
+    assert errors == []
+    assert thrice["condition"] == "unhealthy"
 
 
 def test_an_item_lacking_a_role_fails_the_page_and_flags_the_source_at_once(
@@ -141,11 +139,11 @@ def test_an_item_lacking_a_role_fails_the_page_and_flags_the_source_at_once(
     registered_careers_page(dashboard, network, model)
     network.serve(CAREERS, careers_page(OPENINGS[0], (None, "You do something."), OPENINGS[2]))
 
-    dashboard.post("/sources/tidewater/poll")
+    do(dashboard, "/api/sources/tidewater/poll")
 
-    page = html.unescape(shown(dashboard.get("/sources/tidewater").text))
-    assert "Unhealthy" in page
-    assert "item 2 of 'li.opening' has no role: the selector 'h3' found none" in page
+    health = health_of(dashboard, "tidewater")
+    assert health["condition"] == "unhealthy"
+    assert "item 2 of 'li.opening' has no role: the selector 'h3' found none" in health["reason"]
     assert kept(data_dir, "tidewater") == []
 
 
@@ -155,10 +153,9 @@ def test_deriving_again_keeps_an_item_that_still_reads_the_page_and_asks_for_no_
     registered_careers_page(dashboard, network, model)
     model.answers = [POSITIONS]
 
-    derived = dashboard.post("/sources/tidewater/rederive")
+    derived = do(dashboard, "/api/sources/tidewater/rederive")
 
-    assert derived.status_code == 200
-    assert "came to the file as it is" in shown(derived.text)
+    assert derived["difference"] == []
     assert len(model.asked) == 3
     assert read_source_file(data_dir, "tidewater")["config"]["selectors"] == SELECTORS
 
@@ -174,11 +171,10 @@ def test_an_empty_listing_reached_through_a_hop_is_no_error(
     register(dashboard, home, label="Tidewater")
     network.serve(CAREERS, careers_page())
 
-    dashboard.post("/sources/tidewater/poll")
+    do(dashboard, "/api/sources/tidewater/poll")
 
-    page = shown(dashboard.get("/sources/tidewater").text)
-    assert "Quiet" in page
-    assert "carries no Posting" not in page
+    assert health_of(dashboard, "tidewater")["condition"] == "quiet"
+    assert look(dashboard, "/api/sources/tidewater")["poll"]["errors"] == []
 
 
 def test_an_empty_listing_is_a_result_and_is_not_rendered_in_a_browser_to_make_sure(
@@ -188,7 +184,7 @@ def test_an_empty_listing_is_a_result_and_is_not_rendered_in_a_browser_to_make_s
     network.serve(CAREERS, careers_page())
     network.show(CAREERS, careers_page())
 
-    dashboard.post("/sources/tidewater/poll")
+    do(dashboard, "/api/sources/tidewater/poll")
 
     assert network.rendered == []
-    assert "Quiet" in shown(dashboard.get("/sources/tidewater").text)
+    assert health_of(dashboard, "tidewater")["condition"] == "quiet"

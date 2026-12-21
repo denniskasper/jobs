@@ -3,48 +3,69 @@
 Every Posting here is invented, as is every host.
 """
 
-import re
 from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from conftest import NOW, Pages, RememberedCommits, SettableClock, WriteApplication, register
+from conftest import (
+    NOW,
+    Answer,
+    Pages,
+    RememberedCommits,
+    SettableClock,
+    WriteApplication,
+    do,
+    look,
+    refused,
+    register,
+)
 from test_documents import add_document
 from test_polling import LISTING, POSTING, listing_of, page_of, record, write_source
-from test_proposals import DAY, on_disk, write_posting, write_settings
+from test_proposals import DAY, left_out, on_disk, roles, show, write_posting, write_settings
 from test_sources import posting_page
 
 FOLDER = "hafenstadt-institute-of-technology/2026-09-18-doctoral-researcher"
-TICKED = {"posting": "hafenstadt/doctoral-researcher"}
+TICKED = "hafenstadt/doctoral-researcher"
+NOT_PROPOSED = "No Posting hafenstadt/doctoral-researcher is proposed."
+
+
+def pursue(dashboard: TestClient, *ticked: str) -> Answer:
+    """Pursue what is ticked, and give back the list as it stands then."""
+    return do(dashboard, "/api/proposals", postings=list(ticked))
 
 
 def test_ticking_a_proposal_creates_an_application_and_takes_it_off_the_list(
     dashboard: TestClient, data_dir: Path
 ) -> None:
     write_posting(data_dir, "doctoral-researcher")
-    dashboard.get("/proposals")
+    show(dashboard)
 
-    pursued = dashboard.post("/proposals", data=TICKED)
+    pursued = pursue(dashboard, TICKED)
 
-    assert pursued.status_code == 200
-    assert "Nothing is proposed." in pursued.text
+    assert pursued["proposals"] == []
     record = on_disk(data_dir / "applications" / FOLDER / "application.yaml")
     assert record["company"] == "Hafenstadt Institute of Technology"
     assert record["role"] == "Doctoral researcher"
     assert record["status"] == "todo"
-    listed = dashboard.get("/")
-    assert "Hafenstadt Institute of Technology" in listed.text
-    assert "Doctoral researcher" in listed.text
-    assert "To do" in listed.text
+    assert look(dashboard, "/api/applications")["applications"] == [
+        {
+            "folder": FOLDER,
+            "company": "Hafenstadt Institute of Technology",
+            "role": "Doctoral researcher",
+            "date": "2026-09-18",
+            "status": "todo",
+            "sent_on": None,
+        }
+    ]
 
 
 def test_the_posting_is_stored_with_the_application_and_outlives_the_one_that_was_kept(
     dashboard: TestClient, data_dir: Path
 ) -> None:
     kept = write_posting(data_dir, "doctoral-researcher", raw={"employmentType": "Full time"})
-    dashboard.get("/proposals")
+    show(dashboard)
 
-    dashboard.post("/proposals", data=TICKED)
+    pursue(dashboard, TICKED)
     kept.unlink()
 
     stored = data_dir / "applications" / FOLDER / "posting.yaml"
@@ -61,20 +82,18 @@ def test_a_pursued_posting_is_marked_and_not_proposed_again(
     write_source(data_dir, "hafenstadt")
     network.serve(LISTING, listing_of(101))
     network.serve(POSTING.format(101), page_of(record("Doctoral researcher", "101")))
-    dashboard.post("/sources/hafenstadt/poll")
+    do(dashboard, "/api/sources/hafenstadt/poll")
     [path] = (data_dir / "postings" / "hafenstadt").glob("*.yaml")
-    dashboard.get("/proposals")
-    dashboard.post("/proposals", data={"posting": f"hafenstadt/{path.stem}"})
+    show(dashboard)
+    pursue(dashboard, f"hafenstadt/{path.stem}")
 
     clock.now = NOW + DAY
-    dashboard.post("/sources/hafenstadt/poll")
-    page = dashboard.get("/proposals")
+    do(dashboard, "/api/sources/hafenstadt/poll")
+    page = show(dashboard)
 
     assert on_disk(path)["pursued"] == NOW
-    assert "Nothing is proposed." in page.text
-    left_out = dashboard.get("/proposals/left-out")
-    assert "Doctoral researcher" in left_out.text
-    assert "Pursued on 2026-09-18" in left_out.text
+    assert page["proposals"] == []
+    assert left_out(dashboard) == {"Doctoral researcher": ("Pursued", "Pursued on 2026-09-18")}
 
 
 def test_the_shared_documents_are_linked_into_the_new_application(
@@ -82,9 +101,9 @@ def test_the_shared_documents_are_linked_into_the_new_application(
 ) -> None:
     add_document(dashboard, "resume.pdf", b"%PDF-1.7 an invented resume")
     write_posting(data_dir, "doctoral-researcher")
-    dashboard.get("/proposals")
+    show(dashboard)
 
-    dashboard.post("/proposals", data=TICKED)
+    pursue(dashboard, TICKED)
 
     resume = data_dir / "applications" / FOLDER / "resume.pdf"
     assert resume.is_symlink()
@@ -97,10 +116,10 @@ def test_the_application_and_the_mark_on_the_posting_are_one_commit(
 ) -> None:
     add_document(dashboard, "resume.pdf", b"%PDF-1.7 an invented resume")
     kept = write_posting(data_dir, "doctoral-researcher")
-    dashboard.get("/proposals")
+    show(dashboard)
     committer.commits.clear()
 
-    dashboard.post("/proposals", data=TICKED)
+    pursue(dashboard, TICKED)
 
     [commit] = committer.commits
     folder = data_dir / "applications" / FOLDER
@@ -114,15 +133,11 @@ def test_everything_that_is_ticked_is_pursued(dashboard: TestClient, data_dir: P
     write_posting(data_dir, "doctoral-researcher")
     write_posting(data_dir, "laboratory-engineer")
     write_posting(data_dir, "technician")
-    dashboard.get("/proposals")
+    show(dashboard)
 
-    pursued = dashboard.post(
-        "/proposals",
-        data={"posting": ["hafenstadt/doctoral-researcher", "hafenstadt/laboratory-engineer"]},
-    )
+    pursued = pursue(dashboard, TICKED, "hafenstadt/laboratory-engineer")
 
-    assert "Technician" in pursued.text
-    assert "Laboratory engineer" not in pursued.text
+    assert roles(pursued) == ["Technician"]
     company = data_dir / "applications" / "hafenstadt-institute-of-technology"
     assert sorted(each.name for each in company.iterdir()) == [
         "2026-09-18-doctoral-researcher",
@@ -132,13 +147,11 @@ def test_everything_that_is_ticked_is_pursued(dashboard: TestClient, data_dir: P
 
 def test_pursuing_with_nothing_ticked_is_refused(dashboard: TestClient, data_dir: Path) -> None:
     write_posting(data_dir, "doctoral-researcher")
-    dashboard.get("/proposals")
+    show(dashboard)
 
-    refused = dashboard.post("/proposals")
+    assert refused(dashboard, "/api/proposals", postings=[]) == "Nothing was ticked."
 
-    assert refused.status_code == 422
-    assert "Nothing was ticked" in refused.text
-    assert "Doctoral researcher" in refused.text
+    assert roles(look(dashboard, "/api/proposals")) == ["Doctoral researcher"]
     assert not (data_dir / "applications").exists()
 
 
@@ -147,10 +160,8 @@ def test_a_posting_that_is_not_proposed_cannot_be_pursued(
 ) -> None:
     write_posting(data_dir, "doctoral-researcher", dismissed=NOW)
 
-    refused = dashboard.post("/proposals", data=TICKED)
+    assert refused(dashboard, "/api/proposals", postings=[TICKED]) == NOT_PROPOSED
 
-    assert refused.status_code == 422
-    assert "No Posting hafenstadt/doctoral-researcher is proposed" in refused.text
     assert not (data_dir / "applications").exists()
 
 
@@ -158,13 +169,12 @@ def test_ticking_the_same_posting_twice_creates_one_application(
     dashboard: TestClient, data_dir: Path, committer: RememberedCommits
 ) -> None:
     write_posting(data_dir, "doctoral-researcher")
-    dashboard.get("/proposals")
-    dashboard.post("/proposals", data=TICKED)
+    show(dashboard)
+    pursue(dashboard, TICKED)
     committer.commits.clear()
 
-    again = dashboard.post("/proposals", data=TICKED)
+    assert refused(dashboard, "/api/proposals", postings=[TICKED]) == NOT_PROPOSED
 
-    assert "No Posting hafenstadt/doctoral-researcher is proposed" in again.text
     assert committer.commits == []
 
 
@@ -173,13 +183,12 @@ def test_a_posting_whose_application_already_exists_stays_proposed(
 ) -> None:
     write_application(FOLDER, "company: Hafenstadt Institute of Technology\n")
     kept = write_posting(data_dir, "doctoral-researcher")
-    dashboard.get("/proposals")
+    show(dashboard)
 
-    refused = dashboard.post("/proposals", data=TICKED)
+    why = refused(dashboard, "/api/proposals", postings=[TICKED])
 
-    assert refused.status_code == 422
-    assert f"{FOLDER} already exists" in refused.text
-    assert 'value="hafenstadt/doctoral-researcher"' in refused.text
+    assert why.startswith(f"{FOLDER} already exists. Nothing was written")
+    assert roles(look(dashboard, "/api/proposals")) == ["Doctoral researcher"]
     assert "pursued" not in on_disk(kept)
     assert not (data_dir / "applications" / FOLDER / "posting.yaml").exists()
 
@@ -190,12 +199,11 @@ def test_a_url_goes_in_and_an_application_folder_comes_out(
     add_document(dashboard, "resume.pdf", b"%PDF-1.7 an invented resume")
     network.serve(POSTING.format(101), posting_page("101", "Doctoral researcher", "F-26-101-M8"))
     register(dashboard, POSTING.format(101), label="Hafenstadt")
-    dashboard.post("/sources/hafenstadt/poll")
-    proposed = dashboard.get("/proposals")
-    [ticked] = re.findall(r'name="posting" value="([^"]+)"', proposed.text)
+    do(dashboard, "/api/sources/hafenstadt/poll")
+    [proposal] = show(dashboard)["proposals"]
     network.fetched.clear()
 
-    dashboard.post("/proposals", data={"posting": ticked})
+    pursue(dashboard, f"{proposal['source']}/{proposal['name']}")
 
     [folder] = (data_dir / "applications").glob("*/*")
     assert folder.name == "2026-09-18-doctoral-researcher"
@@ -205,7 +213,8 @@ def test_a_url_goes_in_and_an_application_folder_comes_out(
         "resume.pdf",
     ]
     assert (folder / "resume.pdf").is_symlink()
-    assert "Doctoral researcher" in dashboard.get("/").text
+    [listed] = look(dashboard, "/api/applications")["applications"]
+    assert listed["role"] == "Doctoral researcher"
     # The Pursue Gate reaches nobody: it is made of what is on disk already.
     assert network.fetched == []
 
@@ -216,9 +225,7 @@ def test_a_posting_the_cap_holds_back_was_never_shown_and_cannot_be_pursued(
     write_settings(data_dir, "cap: 0\n")
     kept = write_posting(data_dir, "doctoral-researcher")
 
-    refused = dashboard.post("/proposals", data=TICKED)
+    assert refused(dashboard, "/api/proposals", postings=[TICKED]) == NOT_PROPOSED
 
-    assert refused.status_code == 422
-    assert "No Posting hafenstadt/doctoral-researcher is proposed" in refused.text
     assert "pursued" not in on_disk(kept)
     assert not (data_dir / "applications").exists()

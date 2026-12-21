@@ -8,7 +8,14 @@ from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from conftest import RememberedCommits, ScriptedModel, WriteApplication, fetch_next_answer
+from conftest import (
+    RememberedCommits,
+    ScriptedModel,
+    WriteApplication,
+    fetch_next_answer,
+    look,
+    refused,
+)
 from test_letter_revision import (
     ANSWER,
     BARE,
@@ -18,11 +25,19 @@ from test_letter_revision import (
     ask_for_a_first_version,
     conversation_path,
     difference_on,
-    part,
     write_brief,
 )
 
 RESUME = "# Erika Musterfrau\n\n- 2019 to 2024: test engineer at Beispielwerft, Hafenstadt\n"
+
+# What the page says of either that is not there.
+NO_RESUME = (
+    "There is no resume.md in the data directory, so the model is asked without your resume."
+)
+NO_EXAMPLES = (
+    "There are no example Letters as Markdown in examples/ in the data directory, so the model is "
+    "asked without any of yours to write like."
+)
 
 
 def write_resume(data_dir: Path, text: str = RESUME) -> None:
@@ -96,13 +111,12 @@ def test_without_a_resume_the_page_names_it_as_missing_and_asking_works(
     write_example(data_dir, "beispielwerft.md", "Dear Mr. Mustermann,\n\nI weld what I draw.\n")
     model.answers.append(ANSWER)
 
-    opened = dashboard.get(PAGE).text
+    opened = look(dashboard, PAGE)
     ask_for_a_first_version(dashboard)
     fetch_next_answer(dashboard)
 
-    assert "resume.md" in part(opened, "letter")
-    assert "examples" not in part(opened, "letter")
-    assert difference_on(dashboard.get(PAGE).text) is not None
+    assert opened["letter"]["missing"] == [NO_RESUME]
+    assert difference_on(look(dashboard, PAGE)) is not None
 
 
 def test_with_no_examples_the_page_names_them_as_missing_and_asking_works(
@@ -119,13 +133,12 @@ def test_with_no_examples_the_page_names_them_as_missing_and_asking_works(
     (data_dir / "examples").mkdir()
     model.answers.append(ANSWER)
 
-    opened = dashboard.get(PAGE).text
+    opened = look(dashboard, PAGE)
     ask_for_a_first_version(dashboard)
     fetch_next_answer(dashboard)
 
-    assert "examples" in part(opened, "letter")
-    assert "resume.md" not in part(opened, "letter")
-    assert difference_on(dashboard.get(PAGE).text) is not None
+    assert opened["letter"]["missing"] == [NO_EXAMPLES]
+    assert difference_on(look(dashboard, PAGE)) is not None
 
 
 def test_with_a_resume_and_examples_the_page_names_nothing_as_missing(
@@ -136,10 +149,9 @@ def test_with_a_resume_and_examples_the_page_names_nothing_as_missing(
     write_resume(data_dir)
     write_example(data_dir, "beispielwerft.md", "Dear Mr. Mustermann,\n\nI weld what I draw.\n")
 
-    opened = dashboard.get(PAGE).text
+    opened = look(dashboard, PAGE)
 
-    assert "resume.md" not in part(opened, "letter")
-    assert "examples" not in part(opened, "letter")
+    assert opened["letter"]["missing"] == []
 
 
 def test_without_a_posting_and_without_notes_a_first_revision_is_refused_and_the_page_says_why(
@@ -153,17 +165,16 @@ def test_without_a_posting_and_without_notes_a_first_revision_is_refused_and_the
     write_brief(data_dir)
     model.answers.append(ANSWER)
 
-    refused = dashboard.post(f"{PAGE}/letter/ask")
+    why = refused(dashboard, f"{PAGE}/letter/ask")
 
-    assert refused.status_code == 422
-    assert "holds no Posting" in refused.text
-    assert "Notes" in refused.text
+    assert "holds no Posting" in why
+    assert "Notes" in why
     fetch_next_answer(dashboard)
     assert model.asked == []
     assert not conversation_path(data_dir).exists()
     assert committer.commits == []
     # Nothing was asked, so it can be once the Notes are written.
-    assert "Ask for a first version" in dashboard.get(PAGE).text
+    assert look(dashboard, PAGE)["letter"]["first_version_can_be_asked_for"]
 
 
 def test_without_a_posting_and_with_notes_a_first_revision_can_be_asked_for(
@@ -181,7 +192,7 @@ def test_without_a_posting_and_with_notes_a_first_revision_can_be_asked_for(
 
     (prompt,) = model.asked
     assert "They build towing tanks, and I want to test them." in prompt
-    assert difference_on(dashboard.get(PAGE).text) is not None
+    assert difference_on(look(dashboard, PAGE)) is not None
 
 
 def test_with_a_posting_and_without_notes_a_first_revision_can_be_asked_for(
@@ -198,7 +209,7 @@ def test_with_a_posting_and_without_notes_a_first_revision_can_be_asked_for(
     ask_for_a_first_version(dashboard)
     fetch_next_answer(dashboard)
 
-    assert difference_on(dashboard.get(PAGE).text) is not None
+    assert difference_on(look(dashboard, PAGE)) is not None
 
 
 def said_about_the_language(prompt: str) -> str:
@@ -260,14 +271,15 @@ def test_a_resume_that_cannot_be_read_is_named_and_stops_nothing(
     write_example(data_dir, "beispielwerft.md", "Dear Mr. Mustermann,\n\nI weld what I draw.\n")
     model.answers.append(ANSWER)
 
-    opened = dashboard.get(PAGE).text
+    opened = look(dashboard, PAGE)
     ask_for_a_first_version(dashboard)
     fetch_next_answer(dashboard)
 
-    assert "resume.md could not be read" in part(opened, "letter")
-    assert "unreadable.md could not be read" in part(opened, "letter")
+    resume, example = opened["letter"]["missing"]
+    assert "resume.md could not be read" in resume
+    assert "unreadable.md could not be read" in example
     assert "I weld what I draw." in model.asked[0]
-    assert difference_on(dashboard.get(PAGE).text) is not None
+    assert difference_on(look(dashboard, PAGE)) is not None
 
 
 def test_a_posting_that_cannot_be_read_refuses_a_first_revision_and_says_what_to_fix(
@@ -282,8 +294,7 @@ def test_a_posting_that_cannot_be_read_refuses_a_first_revision_and_says_what_to
         "company: [unclosed\n", encoding="utf-8"
     )
 
-    refused = dashboard.post(f"{PAGE}/letter/ask")
+    why = refused(dashboard, f"{PAGE}/letter/ask")
 
-    assert refused.status_code == 422
-    assert "fix the Posting" in refused.text
+    assert "fix the Posting" in why
     assert not conversation_path(data_dir).exists()

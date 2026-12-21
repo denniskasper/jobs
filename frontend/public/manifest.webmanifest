@@ -1,0 +1,19 @@
+{
+  "name": "Job search",
+  "short_name": "Jobs",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ECEDE7",
+  "theme_color": "#ECEDE7",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "share_target": {
+    "action": "/applications/new",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "link" }
+  }
+}

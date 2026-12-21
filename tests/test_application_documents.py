@@ -3,14 +3,13 @@
 Every company, role and file here is invented.
 """
 
-import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 from starlette.testclient import TestClient
 
-from conftest import RememberedCommits, WriteApplication
+from conftest import Answer, RememberedCommits, WriteApplication, do, look, refused
 
 RESUME = b"%PDF-1.7 an invented resume"
 CERTIFICATE = b"%PDF-1.7 an invented certificate"
@@ -22,13 +21,12 @@ HELIOS = "helios-antriebe/2026-09-18-test-engineer"
 
 
 def share(dashboard: TestClient, name: str, content: bytes) -> None:
-    added = dashboard.post("/documents", files={"file": (name, content)})
+    added = dashboard.post("/api/documents", files={"file": (name, content)})
     assert added.status_code == 200, added.text
 
 
 def create(dashboard: TestClient, company: str, role: str) -> None:
-    created = dashboard.post("/applications", data={"company": company, "role": role})
-    assert created.status_code == 200, created.text
+    do(dashboard, "/api/applications", company=company, role=role)
 
 
 def create_nordwind(dashboard: TestClient) -> None:
@@ -41,17 +39,12 @@ def create_helios(dashboard: TestClient) -> None:
 
 def listed(dashboard: TestClient, folder: str) -> list[str]:
     """The Documents the Application's page lists, in the order it lists them."""
-    page = dashboard.get(f"/applications/{folder}").text
-    section = re.search(r'<section[^>]*id="documents".*?</section>', page, re.DOTALL)
-    assert section, "the page has no Documents section"
-    return re.findall(r'class="document-name">([^<]+)<', section[0])
+    return [each["name"] for each in look(dashboard, f"/api/applications/{folder}")["documents"]]
 
 
-def documents_section(dashboard: TestClient, folder: str) -> str:
-    page = dashboard.get(f"/applications/{folder}").text
-    section = re.search(r'<section[^>]*id="documents".*?</section>', page, re.DOTALL)
-    assert section
-    return section[0]
+def shared_names(dashboard: TestClient) -> list[str]:
+    """What the Documents tab lists."""
+    return [each["name"] for each in look(dashboard, "/api/documents")["documents"]]
 
 
 def record(data_dir: Path, folder: str) -> dict[str, Any]:
@@ -61,36 +54,39 @@ def record(data_dir: Path, folder: str) -> dict[str, Any]:
     return loaded
 
 
-def upload(dashboard: TestClient, folder: str, name: str, content: bytes, status: int = 200) -> str:
+def upload(dashboard: TestClient, folder: str, name: str, content: bytes) -> Answer:
     uploaded = dashboard.post(
-        f"/applications/{folder}/documents/upload", files={"file": (name, content)}
+        f"/api/applications/{folder}/documents/upload", files={"file": (name, content)}
     )
-    assert uploaded.status_code == status, uploaded.text
-    text: str = uploaded.text
-    return text
+    assert uploaded.status_code == 200, uploaded.text
+    page: Answer = uploaded.json()
+    return page
 
 
-def add(dashboard: TestClient, folder: str, name: str, status: int = 200) -> str:
-    added = dashboard.post(f"/applications/{folder}/documents/add", data={"name": name})
-    assert added.status_code == status, added.text
-    text: str = added.text
-    return text
+def refused_upload(
+    dashboard: TestClient, address: str, name: str, content: bytes, status: int = 422
+) -> str:
+    """Upload a file, which has to be refused with `status`, and give back why."""
+    refusal = dashboard.post(address, files={"file": (name, content)})
+    assert refusal.status_code == status, refusal.text
+    why: str = refusal.json()["detail"]
+    return why
 
 
-def remove(dashboard: TestClient, folder: str, name: str, status: int = 200) -> str:
-    removed = dashboard.post(f"/applications/{folder}/documents/remove", data={"name": name})
-    assert removed.status_code == status, removed.text
-    text: str = removed.text
-    return text
+def add(dashboard: TestClient, folder: str, name: str) -> Answer:
+    return do(dashboard, f"/api/applications/{folder}/documents/add", name=name)
 
 
-def move(dashboard: TestClient, folder: str, name: str, direction: str, status: int = 200) -> str:
-    moved = dashboard.post(
-        f"/applications/{folder}/documents/move", data={"name": name, "direction": direction}
-    )
-    assert moved.status_code == status, moved.text
-    text: str = moved.text
-    return text
+def remove(dashboard: TestClient, folder: str, name: str) -> Answer:
+    return do(dashboard, f"/api/applications/{folder}/documents/remove", name=name)
+
+
+def move(dashboard: TestClient, folder: str, name: str, *, up: bool) -> Answer:
+    return do(dashboard, f"/api/applications/{folder}/documents/move", name=name, up=up)
+
+
+def set_status(dashboard: TestClient, folder: str, status: str) -> None:
+    do(dashboard, f"/api/applications/{folder}/status", status=status)
 
 
 def test_a_new_application_starts_with_every_shared_document_in_the_tabs_order(
@@ -136,8 +132,9 @@ def test_a_shared_document_can_be_added_to_an_application_made_before_it(
     create_nordwind(dashboard)
     share(dashboard, "resume.pdf", RESUME)
 
-    add(dashboard, NORDWIND, "resume.pdf")
+    page = add(dashboard, NORDWIND, "resume.pdf")
 
+    assert page["documents"] == [{"name": "resume.pdf", "shared": True, "size": len(RESUME)}]
     assert listed(dashboard, NORDWIND) == ["resume.pdf"]
     assert (data_dir / "applications" / NORDWIND / "resume.pdf").read_bytes() == RESUME
 
@@ -149,9 +146,7 @@ def test_the_page_offers_only_the_shared_documents_the_application_does_not_hold
     create_nordwind(dashboard)
     share(dashboard, "certificate.pdf", CERTIFICATE)
 
-    offered = re.findall(r'<option value="([^"]+)"', documents_section(dashboard, NORDWIND))
-
-    assert offered == ["certificate.pdf"]
+    assert look(dashboard, f"/api/applications/{NORDWIND}")["to_add"] == ["certificate.pdf"]
 
 
 def test_removing_a_shared_document_leaves_the_tab_and_the_other_applications_alone(
@@ -167,7 +162,7 @@ def test_removing_a_shared_document_leaves_the_tab_and_the_other_applications_al
     assert listed(dashboard, NORDWIND) == ["resume.pdf"]
     assert not (data_dir / "applications" / NORDWIND / "certificate.pdf").exists()
     assert listed(dashboard, HELIOS) == ["certificate.pdf", "resume.pdf"]
-    assert "certificate.pdf" in dashboard.get("/documents").text
+    assert shared_names(dashboard) == ["certificate.pdf", "resume.pdf"]
     assert any(
         each.read_bytes() == CERTIFICATE for each in (data_dir / "documents" / "store").iterdir()
     )
@@ -180,13 +175,17 @@ def test_a_file_uploaded_to_one_application_appears_only_there(
     create_nordwind(dashboard)
     create_helios(dashboard)
 
-    upload(dashboard, NORDWIND, "form.jpg", FORM)
+    page = upload(dashboard, NORDWIND, "form.jpg", FORM)
 
+    assert page["documents"] == [
+        {"name": "resume.pdf", "shared": True, "size": len(RESUME)},
+        {"name": "form.jpg", "shared": False, "size": len(FORM)},
+    ]
     assert listed(dashboard, NORDWIND) == ["resume.pdf", "form.jpg"]
     held = data_dir / "applications" / NORDWIND / "form.jpg"
     assert held.read_bytes() == FORM and not held.is_symlink()
     assert listed(dashboard, HELIOS) == ["resume.pdf"]
-    assert "form.jpg" not in dashboard.get("/documents").text
+    assert shared_names(dashboard) == ["resume.pdf"]
     assert record(data_dir, NORDWIND)["documents"][-1] == {"own": "form.jpg"}
 
 
@@ -208,9 +207,9 @@ def test_documents_can_be_moved_up_and_down_and_the_order_is_kept(
     create_nordwind(dashboard)
     upload(dashboard, NORDWIND, "photo.png", PHOTO)
 
-    move(dashboard, NORDWIND, "resume.pdf", "up")
-    move(dashboard, NORDWIND, "photo.png", "up")
-    move(dashboard, NORDWIND, "resume.pdf", "down")
+    move(dashboard, NORDWIND, "resume.pdf", up=True)
+    move(dashboard, NORDWIND, "photo.png", up=True)
+    move(dashboard, NORDWIND, "resume.pdf", up=False)
 
     assert listed(dashboard, NORDWIND) == ["photo.png", "resume.pdf", "certificate.pdf"]
     assert [next(iter(each.values())) for each in record(data_dir, NORDWIND)["documents"]] == [
@@ -228,8 +227,8 @@ def test_moving_the_first_one_up_changes_nothing(
     create_nordwind(dashboard)
     made = len(committer.commits)
 
-    move(dashboard, NORDWIND, "certificate.pdf", "up")
-    move(dashboard, NORDWIND, "resume.pdf", "down")
+    move(dashboard, NORDWIND, "certificate.pdf", up=True)
+    move(dashboard, NORDWIND, "resume.pdf", up=False)
 
     assert listed(dashboard, NORDWIND) == ["certificate.pdf", "resume.pdf"]
     assert len(committer.commits) == made
@@ -240,14 +239,14 @@ def test_an_upload_that_is_no_pdf_or_image_is_refused_on_the_application_page(
 ) -> None:
     create_nordwind(dashboard)
 
+    address = f"/api/applications/{NORDWIND}/documents/upload"
     for name, content in (
         ("letter.docx", b"PK\x03\x04 an invented word file"),
         ("notes.txt", b"invented notes"),
         ("resume.pdf", b"PK\x03\x04 a word file named as a PDF"),
     ):
-        refused = upload(dashboard, NORDWIND, name, content, status=422)
-        assert "Not added." in refused
-        assert "PDF, JPG or PNG" in refused
+        why = refused_upload(dashboard, address, name, content)
+        assert why == f"Only a PDF, JPG or PNG can be a Document, and {name} is none of them."
 
     assert listed(dashboard, NORDWIND) == []
     assert sorted(each.name for each in (data_dir / "applications" / NORDWIND).iterdir()) == [
@@ -258,13 +257,11 @@ def test_an_upload_that_is_no_pdf_or_image_is_refused_on_the_application_page(
 def test_an_upload_that_is_no_pdf_or_image_is_refused_on_the_documents_tab(
     dashboard: TestClient, data_dir: Path
 ) -> None:
-    refused = dashboard.post(
-        "/documents", files={"file": ("letter.docx", b"PK\x03\x04 an invented word file")}
+    why = refused_upload(
+        dashboard, "/api/documents", "letter.docx", b"PK\x03\x04 an invented word file"
     )
 
-    assert refused.status_code == 422
-    assert "Not added." in refused.text
-    assert "PDF, JPG or PNG" in refused.text
+    assert why == "Only a PDF, JPG or PNG can be a Document, and letter.docx is none of them."
     assert not (data_dir / "documents").exists()
 
 
@@ -274,35 +271,38 @@ def test_an_upload_under_a_name_the_application_holds_already_is_refused(
     share(dashboard, "resume.pdf", RESUME)
     create_nordwind(dashboard)
 
-    refused = upload(dashboard, NORDWIND, "resume.pdf", CERTIFICATE, status=422)
+    address = f"/api/applications/{NORDWIND}/documents/upload"
+    why = refused_upload(dashboard, address, "resume.pdf", CERTIFICATE)
 
-    assert "Not added." in refused
+    assert why == "This Application holds a Document called resume.pdf already."
     assert (data_dir / "applications" / NORDWIND / "resume.pdf").read_bytes() == RESUME
     assert listed(dashboard, NORDWIND) == ["resume.pdf"]
 
 
-def test_a_sent_application_lists_its_documents_and_offers_no_changes(
+def test_a_sent_application_lists_its_documents_and_takes_no_changes(
     dashboard: TestClient, data_dir: Path
 ) -> None:
     share(dashboard, "resume.pdf", RESUME)
     create_nordwind(dashboard)
     upload(dashboard, NORDWIND, "form.jpg", FORM)
     share(dashboard, "certificate.pdf", CERTIFICATE)
-    dashboard.post(f"/applications/{NORDWIND}/status", data={"status": "waiting"})
+    set_status(dashboard, NORDWIND, "waiting")
     # Ever sent is sent, whatever it stands at now.
-    dashboard.post(f"/applications/{NORDWIND}/status", data={"status": "todo"})
+    set_status(dashboard, NORDWIND, "todo")
 
-    section = documents_section(dashboard, NORDWIND)
+    assert look(dashboard, f"/api/applications/{NORDWIND}")["sent"] is True
     assert listed(dashboard, NORDWIND) == ["resume.pdf", "form.jpg"]
-    assert "<form" not in section
 
-    for refused in (
-        add(dashboard, NORDWIND, "certificate.pdf", status=422),
-        remove(dashboard, NORDWIND, "form.jpg", status=422),
-        move(dashboard, NORDWIND, "form.jpg", "up", status=422),
-        upload(dashboard, NORDWIND, "photo.png", PHOTO, status=422),
+    documents = f"/api/applications/{NORDWIND}/documents"
+    for why in (
+        refused(dashboard, f"{documents}/add", name="certificate.pdf"),
+        refused(dashboard, f"{documents}/remove", name="form.jpg"),
+        refused(dashboard, f"{documents}/move", name="form.jpg", up=True),
+        refused_upload(dashboard, f"{documents}/upload", "photo.png", PHOTO),
     ):
-        assert "was sent" in refused
+        assert why == (
+            "Simulation Engineer at Nordwind Robotics was sent, so its Documents stay as they are."
+        )
     assert listed(dashboard, NORDWIND) == ["resume.pdf", "form.jpg"]
     assert (data_dir / "applications" / NORDWIND / "form.jpg").exists()
 
@@ -317,7 +317,7 @@ def test_each_change_is_one_commit(
 
     add(dashboard, NORDWIND, "resume.pdf")
     upload(dashboard, NORDWIND, "form.jpg", FORM)
-    move(dashboard, NORDWIND, "form.jpg", "up")
+    move(dashboard, NORDWIND, "form.jpg", up=True)
     remove(dashboard, NORDWIND, "resume.pdf")
 
     added, uploaded, moved, removed = committer.commits[made:]
@@ -335,10 +335,10 @@ def test_a_change_that_could_not_be_committed_says_so(
     create_nordwind(dashboard)
     committer.commit_failure = "the disk is full"
 
-    page = upload(dashboard, NORDWIND, "form.jpg", FORM, status=500)
+    address = f"/api/applications/{NORDWIND}/documents/upload"
+    why = refused_upload(dashboard, address, "form.jpg", FORM, status=500)
 
-    assert "could not be committed" in page
-    assert "the disk is full" in page
+    assert why.startswith(f"{NORDWIND} was written but could not be committed: the disk is full.")
     assert listed(dashboard, NORDWIND) == ["form.jpg"]
 
 
@@ -356,7 +356,8 @@ def test_a_new_version_reaches_every_unsent_application_holding_it(
 
     for folder in (NORDWIND, HELIOS):
         assert (data_dir / "applications" / folder / "resume.pdf").read_bytes() == REVISED
-        assert "2.1 KB" in documents_section(dashboard, folder)
+        (held,) = look(dashboard, f"/api/applications/{folder}")["documents"]
+        assert held == {"name": "resume.pdf", "shared": True, "size": len(REVISED)}
 
 
 def test_an_application_ever_sent_keeps_the_version_it_held(
@@ -365,9 +366,9 @@ def test_an_application_ever_sent_keeps_the_version_it_held(
     share(dashboard, "resume.pdf", RESUME)
     create_nordwind(dashboard)
     create_helios(dashboard)
-    dashboard.post(f"/applications/{NORDWIND}/status", data={"status": "waiting"})
-    dashboard.post(f"/applications/{NORDWIND}/status", data={"status": "todo"})
-    dashboard.post(f"/applications/{HELIOS}/status", data={"status": "interview"})
+    set_status(dashboard, NORDWIND, "waiting")
+    set_status(dashboard, NORDWIND, "todo")
+    set_status(dashboard, HELIOS, "interview")
 
     share(dashboard, "resume.pdf", REVISED)
 
@@ -417,7 +418,7 @@ def test_the_new_version_is_committed_with_the_applications_it_changes(
     share(dashboard, "resume.pdf", RESUME)
     create_nordwind(dashboard)
     create_helios(dashboard)
-    dashboard.post(f"/applications/{HELIOS}/status", data={"status": "waiting"})
+    set_status(dashboard, HELIOS, "waiting")
     made = len(committer.commits)
 
     share(dashboard, "resume.pdf", REVISED)
@@ -441,9 +442,7 @@ def test_a_new_version_that_could_not_be_committed_says_so(
     create_nordwind(dashboard)
     committer.commit_failure = "the disk is full"
 
-    page = dashboard.post("/documents", files={"file": ("resume.pdf", REVISED)})
+    why = refused_upload(dashboard, "/api/documents", "resume.pdf", REVISED, status=500)
 
-    assert page.status_code == 500
-    assert "could not be committed" in page.text
-    assert "the disk is full" in page.text
+    assert why.startswith("resume.pdf was stored but could not be committed: the disk is full.")
     assert (data_dir / "applications" / NORDWIND / "resume.pdf").read_bytes() == REVISED

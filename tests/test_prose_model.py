@@ -16,11 +16,13 @@ from conftest import (
     SettableClock,
     WriteApplication,
     fetch_next_answer,
+    look,
     run_next_registration,
 )
 from jobs.web import create_app
 from test_letter_revision import (
     ANSWER,
+    FIRST,
     FOLDER,
     PAGE,
     RECORD,
@@ -76,8 +78,9 @@ def test_an_app_handed_a_second_model_asks_it_for_a_revision_and_the_first_for_r
     assert "I want to work on test rigs." in about_the_letter
     (about_the_page,) = model.asked
     assert "Our bread" in about_the_page
-    assert difference_on(dashboard.get(PAGE).text)
-    assert "the page is about bread" in dashboard.get("/sources").text
+    assert difference_on(look(dashboard, PAGE)) == FIRST
+    (registration,) = look(dashboard, "/api/sources")["registrations"]
+    assert "the page is about bread" in registration["said"]
 
 
 def test_an_app_handed_one_model_asks_it_for_both(

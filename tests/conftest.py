@@ -5,23 +5,35 @@ a committer that only remembers what it was asked to commit, so the suite passes
 writes outside its own directory.
 """
 
+import functools
+import socket
 import subprocess
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+import uvicorn
 from fastapi import FastAPI
+from playwright.sync_api import Browser, Page, sync_playwright
 from starlette.testclient import TestClient
+from starlette.types import ASGIApp
 
 from jobs.commits import CommitFailed
-from jobs.fetching import NetworkUnavailable, NoBrowser, Ready, Response
+from jobs.fetching import Chromium, NetworkUnavailable, NoBrowser, Ready, Response
 from jobs.models import ModelUnavailable
 from jobs.web import create_app
+from jobs.web.frontend import is_built
 
 NOW = datetime(2026, 9, 18, 9, 30, tzinfo=UTC)
+
+# The pages as `npm run build` left them, or None where they were not built.
+BUILT = Path(__file__).parent.parent / "frontend" / "dist"
+FRONTEND = BUILT if is_built(BUILT) else None
 
 WriteApplication = Callable[[str, str], Path]
 
@@ -221,6 +233,7 @@ def dashboard(
             model=model,
             printer=printer,
             sleep=lambda seconds: None,
+            frontend=FRONTEND,
         )
     )
 
@@ -242,8 +255,73 @@ def without_a_printer(
             committer=committer,
             model=model,
             sleep=lambda seconds: None,
+            frontend=FRONTEND,
         )
     )
+
+
+@functools.cache
+def no_chromium() -> str | None:
+    """Why the real browser cannot be used on this machine, or None when it can."""
+    try:
+        Chromium(patience=0).render("http://127.0.0.1:1/", lambda response: True)
+    except NoBrowser as none:
+        return str(none)
+    except NetworkUnavailable:
+        # Nothing listens there, which only a browser that started could find out.
+        return None
+    return None
+
+
+@pytest.fixture
+def browser() -> Iterator[Browser]:
+    """The real browser, for what only the pages do. Skips where Chromium cannot start or the
+    pages are not built."""
+    if FRONTEND is None:
+        pytest.skip("the pages are not built: npm run build, in frontend/")
+    if reason := no_chromium():
+        pytest.skip(reason)
+    with sync_playwright() as playwright:
+        opened = playwright.chromium.launch()
+        try:
+            yield opened
+        finally:
+            opened.close()
+
+
+@contextmanager
+def served(app: ASGIApp) -> Iterator[str]:
+    """Where the app is served, for as long as it is, for a browser to reach."""
+    listening = socket.socket()
+    listening.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    thread = threading.Thread(target=lambda: server.run(sockets=[listening]), daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listening.getsockname()[1]}"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+
+
+@contextmanager
+def opened_in(browser: Browser, app: ASGIApp, width: int, height: int) -> Iterator[Page]:
+    """A browser window with nothing in it yet, in which an address is one of the app's."""
+    with served(app) as origin:
+        context = browser.new_context(base_url=origin, viewport={"width": width, "height": height})
+        context.set_default_timeout(5_000)
+        try:
+            yield context.new_page()
+        finally:
+            context.close()
+
+
+@pytest.fixture
+def page(browser: Browser, dashboard: TestClient) -> Iterator[Page]:
+    """The app on a desk, driven the way the user does. What `dashboard` changes behind its back,
+    it finds out the way it does in life."""
+    with opened_in(browser, dashboard.app, 1280, 900) as window:
+        yield window
 
 
 def run_next_registration(dashboard: TestClient) -> None:
@@ -270,7 +348,7 @@ def look(dashboard: TestClient, address: str) -> Answer:
     return found
 
 
-def do(dashboard: TestClient, address: str, **body: Any) -> Answer:
+def do(dashboard: TestClient, address: str, /, **body: Any) -> Answer:
     """Ask for a change that has to be carried out, and give back the page as it stands then."""
     response = dashboard.post(address, json=body)
     assert response.status_code == 200, response.text
@@ -278,7 +356,7 @@ def do(dashboard: TestClient, address: str, **body: Any) -> Answer:
     return done
 
 
-def refused(dashboard: TestClient, address: str, status: int = 422, **body: Any) -> str:
+def refused(dashboard: TestClient, address: str, /, status: int = 422, **body: Any) -> str:
     """Ask for a change that has to be refused with `status`, and give back why."""
     response = dashboard.post(address, json=body)
     assert response.status_code == status, response.text

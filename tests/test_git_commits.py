@@ -5,13 +5,14 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from conftest import NOW, SettableClock, git
+from conftest import NOW, SettableClock, do, git, look, refused
 from jobs.commits import GitCommitter, NotARepository
 from jobs.fetching import Offline
 from jobs.models import NoModel
 from jobs.store import bring_up_to_date
 from jobs.web import create_app
 from test_deletion import confirm
+from test_documents import RESUME, add_document
 from test_proposals import write_posting
 
 FOLDER = "nordwind-robotics/2026-09-18-simulation-engineer"
@@ -44,10 +45,8 @@ def dashboard(repository: Path, clock: SettableClock) -> TestClient:
 
 
 def create_and_move_to_waiting(dashboard: TestClient) -> None:
-    dashboard.post(
-        "/applications", data={"company": "Nordwind Robotics", "role": "Simulation Engineer"}
-    )
-    dashboard.post(f"/applications/{FOLDER}/status", data={"status": "waiting"})
+    do(dashboard, "/api/applications", company="Nordwind Robotics", role="Simulation Engineer")
+    do(dashboard, f"/api/applications/{FOLDER}/status", status="waiting")
 
 
 def test_creating_an_application_and_changing_its_status_leaves_two_commits(
@@ -101,14 +100,12 @@ def test_a_humans_uncommitted_edits_survive_a_system_write_and_stay_out_of_its_c
 def test_a_record_edited_by_hand_keeps_the_edit_when_the_system_next_writes_it(
     dashboard: TestClient, repository: Path
 ) -> None:
-    dashboard.post(
-        "/applications", data={"company": "Nordwind Robotics", "role": "Simulation Engineer"}
-    )
+    do(dashboard, "/api/applications", company="Nordwind Robotics", role="Simulation Engineer")
     record = repository / "applications" / FOLDER / "application.yaml"
     with record.open("a", encoding="utf-8") as file:
         file.write("contact: someone at the fair\n")
 
-    dashboard.post(f"/applications/{FOLDER}/status", data={"status": "waiting"})
+    do(dashboard, f"/api/applications/{FOLDER}/status", status="waiting")
 
     assert git(repository, "status", "--porcelain") == ""
     assert "contact: someone at the fair" in git(
@@ -121,12 +118,11 @@ def test_a_commit_that_fails_is_reported_and_leaves_nothing_staged(
 ) -> None:
     (repository / ".git" / "index.lock").touch()  # what another git process leaves while it runs
 
-    failed = dashboard.post(
-        "/applications", data={"company": "Nordwind Robotics", "role": "Simulation Engineer"}
+    why = refused(
+        dashboard, "/api/applications", 500, company="Nordwind Robotics", role="Simulation Engineer"
     )
 
-    assert failed.status_code == 500
-    assert f"{FOLDER} was written but could not be committed" in failed.text
+    assert why.startswith(f"{FOLDER} was written but could not be committed: ")
     assert git(repository, "log", "--format=%s").splitlines() == ["Start the data repository"]
     assert git(repository, "status", "--porcelain").splitlines() == ["?? applications/"]
 
@@ -152,9 +148,7 @@ def test_git_variables_inherited_from_the_environment_do_not_redirect_the_commit
     monkeypatch.setenv("GIT_DIR", str(elsewhere / ".git"))
     monkeypatch.setenv("GIT_INDEX_FILE", str(elsewhere / ".git" / "index"))
 
-    dashboard.post(
-        "/applications", data={"company": "Nordwind Robotics", "role": "Simulation Engineer"}
-    )
+    do(dashboard, "/api/applications", company="Nordwind Robotics", role="Simulation Engineer")
 
     monkeypatch.delenv("GIT_DIR")
     monkeypatch.delenv("GIT_INDEX_FILE")
@@ -170,18 +164,18 @@ def test_a_commit_that_git_turns_down_leaves_the_record_unstaged(
     hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
 
-    failed = dashboard.post(
-        "/applications", data={"company": "Nordwind Robotics", "role": "Simulation Engineer"}
+    why = refused(
+        dashboard, "/api/applications", 500, company="Nordwind Robotics", role="Simulation Engineer"
     )
 
-    assert failed.status_code == 500
+    assert why.startswith(f"{FOLDER} was written but could not be committed: ")
     assert git(repository, "status", "--porcelain").splitlines() == ["?? applications/"]
 
 
 def test_linked_documents_open_in_a_clone_on_another_machine(
     dashboard: TestClient, repository: Path, tmp_path: Path
 ) -> None:
-    dashboard.post("/documents", files={"file": ("resume.pdf", b"%PDF-1.7 an invented resume")})
+    add_document(dashboard, "resume.pdf", RESUME)
     create_and_move_to_waiting(dashboard)
 
     clone = tmp_path / "another-machine" / "data"
@@ -190,7 +184,7 @@ def test_linked_documents_open_in_a_clone_on_another_machine(
     assert git(repository, "status", "--porcelain") == ""
     link = clone / "applications" / FOLDER / "resume.pdf"
     assert link.is_symlink()
-    assert link.read_bytes() == b"%PDF-1.7 an invented resume"
+    assert link.read_bytes() == RESUME
 
 
 def test_ticking_a_proposal_leaves_one_commit_and_nothing_uncommitted(
@@ -200,7 +194,7 @@ def test_ticking_a_proposal_leaves_one_commit_and_nothing_uncommitted(
     git(repository, "add", "postings")
     git(repository, "commit", "--quiet", "--message", "Keep a Posting")
 
-    dashboard.post("/proposals", data={"posting": "hafenstadt/doctoral-researcher"})
+    do(dashboard, "/api/proposals", postings=["hafenstadt/doctoral-researcher"])
 
     assert git(repository, "log", "--format=%s").splitlines() == [
         "Pursue Doctoral researcher at Hafenstadt Institute of Technology",
@@ -216,11 +210,10 @@ def test_a_tick_that_cannot_be_committed_says_what_is_left_on_disk(
     write_posting(repository, "doctoral-researcher", first_shown=NOW)
     (repository / ".git" / "index.lock").touch()
 
-    failed = dashboard.post("/proposals", data={"posting": "hafenstadt/doctoral-researcher"})
+    why = refused(dashboard, "/api/proposals", 500, postings=["hafenstadt/doctoral-researcher"])
 
-    assert failed.status_code == 500
-    assert f"{PURSUED} was created but could not be committed" in failed.text
-    assert "the mark on the Posting" in failed.text
+    assert why.startswith(f"{PURSUED} was created but could not be committed: ")
+    assert "the mark on the Posting" in why
     assert (repository / "applications" / PURSUED / "posting.yaml").is_file()
 
 
@@ -239,35 +232,31 @@ def test_an_application_created_in_a_store_the_service_made_itself_is_committed(
         )
     )
 
-    created = dashboard.post(
-        "/applications",
-        data={"company": "Nordwind Robotics", "role": "Simulation Engineer"},
-        follow_redirects=False,
+    created = do(
+        dashboard, "/api/applications", company="Nordwind Robotics", role="Simulation Engineer"
     )
 
-    assert created.status_code == 303
+    assert created == {"folder": FOLDER, "created": True, "text": ""}
     assert git(store, "log", "--format=%s / %an <%ae>").splitlines() == [
         f"Create Application {FOLDER} / jobs <jobs@localhost>"
     ]
     assert git(store, "status", "--porcelain") == ""
-    page = dashboard.get("/")
-    assert "Nordwind Robotics" in page.text
-    assert "Not pushed." not in page.text
+    (listed,) = look(dashboard, "/api/applications")["applications"]
+    assert listed["folder"] == FOLDER
+    assert look(dashboard, "/api/shell")["not_pushed"] is None
 
 
 def test_a_deletion_commits_the_removal_of_the_folder_and_nothing_else(
     dashboard: TestClient, repository: Path
 ) -> None:
-    dashboard.post("/documents", files={"file": ("resume.pdf", b"%PDF-1.7 an invented resume")})
-    dashboard.post(
-        "/applications", data={"company": "Nordwind Robotics", "role": "Simulation Engineer"}
-    )
-    dashboard.post(f"/applications/{FOLDER}", data={"notes": "A test while trying the app out."})
+    add_document(dashboard, "resume.pdf", RESUME)
+    do(dashboard, "/api/applications", company="Nordwind Robotics", role="Simulation Engineer")
+    do(dashboard, f"/api/applications/{FOLDER}", notes="A test while trying the app out.")
     (repository / "README.md").write_text("The data, edited by hand.\n", encoding="utf-8")
 
     deleted = confirm(dashboard, FOLDER)
 
-    assert deleted.status_code == 303
+    assert deleted == {"company": "Nordwind Robotics", "role": "Simulation Engineer"}
     assert git(repository, "log", "-1", "--format=%s").startswith("Delete Application")
     assert git(repository, "ls-tree", "-r", "--name-only", "HEAD", "applications") == ""
     assert git(repository, "status", "--porcelain").splitlines() == [" M README.md"]

@@ -5,66 +5,52 @@ that, and none is added.
 Installing the app and sharing to it are not covered here; that is tried by hand, once.
 """
 
-import html
+import json
 import re
 import struct
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urlencode
 
-import pytest
-from starlette.testclient import TestClient
+from playwright.sync_api import Page, expect
 
-from conftest import WriteApplication
-from test_bringing_in import field
-
-STYLESHEET = Path(__file__).parent.parent / "src" / "jobs" / "web" / "static" / "dashboard.css"
-
-
-def manifest_of(dashboard: TestClient, page: str = "/") -> tuple[str, dict[str, Any]]:
-    """Where a page links its manifest, and what is served there."""
-    (href,) = re.findall(r'<link rel="manifest" href="([^"]+)">', dashboard.get(page).text)
-    address = urljoin(f"http://testserver{page}", html.unescape(href))
-    served = dashboard.get(address)
-    assert served.status_code == 200
-    assert served.headers["content-type"].startswith("application/manifest+json")
-    manifest: dict[str, Any] = served.json()
-    return address, manifest
+FRONTEND = Path(__file__).parent.parent / "frontend"
+PUBLIC = FRONTEND / "public"
+MANIFEST: dict[str, Any] = json.loads((PUBLIC / "manifest.webmanifest").read_text(encoding="utf-8"))
 
 
 def the_ground() -> str:
     """The colour of the desk, as the stylesheet sets it where nothing is dark."""
-    found = re.search(r"--ground:\s*(#[0-9A-Fa-f]{6})", STYLESHEET.read_text(encoding="utf-8"))
+    stylesheet = (FRONTEND / "src" / "styles.css").read_text(encoding="utf-8")
+    found = re.search(r"--ground:\s*(#[0-9A-Fa-f]{6})", stylesheet)
     assert found is not None
     return found[1]
 
 
-@pytest.mark.parametrize("page", ["/", "/applications/new", "/proposals", "/sources", "/documents"])
-def test_every_page_links_the_manifest(dashboard: TestClient, page: str) -> None:
-    manifest_of(dashboard, page)
+def test_the_manifest_names_the_app_and_takes_its_colours_from_the_stylesheet() -> None:
+    assert MANIFEST["name"] == "Job search"
+    assert MANIFEST["short_name"]
+    assert MANIFEST["display"] == "standalone"
+    assert MANIFEST["background_color"] == the_ground()
+    assert MANIFEST["theme_color"] == the_ground()
 
 
-def test_the_manifest_names_the_app_and_takes_its_colours_from_the_stylesheet(
-    dashboard: TestClient,
-) -> None:
-    address, manifest = manifest_of(dashboard)
+def test_the_pages_link_the_manifest_and_register_no_service_worker(page: Page) -> None:
+    page.goto("/")
 
-    assert manifest["name"] == "Job search"
-    assert manifest["short_name"]
-    assert manifest["display"] == "standalone"
-    assert manifest["background_color"] == the_ground()
-    assert manifest["theme_color"] == the_ground()
-    assert dashboard.get(urljoin(address, manifest["start_url"])).status_code == 200
+    linked = page.locator("link[rel=manifest]").get_attribute("href")
+    assert linked is not None
+    served = page.request.get(linked)
+    assert served.headers["content-type"].startswith("application/manifest+json")
+    assert served.json() == MANIFEST
+    page.wait_for_load_state("networkidle")
+    # 127.0.0.1 counts as secure, so the browser would take one.
+    assert page.evaluate("navigator.serviceWorker.getRegistrations().then(all => all.length)") == 0
 
 
-def test_the_share_target_opens_the_page_that_creates_an_application_filled_in(
-    dashboard: TestClient,
-) -> None:
-    address, manifest = manifest_of(dashboard)
-    target = manifest["share_target"]
-
+def test_the_share_target_opens_the_page_that_creates_an_application_filled_in(page: Page) -> None:
+    target = MANIFEST["share_target"]
     assert target["method"] == "GET"
-    assert urljoin(address, target["action"]) == "http://testserver/applications/new"
     # What a phone does with a share: the page's title, its text and its link, as a query.
     params = target["params"]
     shared = {
@@ -72,12 +58,17 @@ def test_the_share_target_opens_the_page_that_creates_an_application_filled_in(
         params["text"]: "You build simulations of towing tanks.",
         params["url"]: "https://www.stellenwerk.example/jobs/4711",
     }
-    page = dashboard.get(urljoin(address, target["action"]), params=shared).text
 
-    assert field(page, "company") == "Nordwind Robotics"
-    assert field(page, "role") == "Simulation Engineer"
-    assert field(page, "text") == "You build simulations of towing tanks."
-    assert field(page, "link") == "https://www.stellenwerk.example/jobs/4711"
+    page.goto(f"{target['action']}?{urlencode(shared)}")
+
+    expect(page.get_by_label("Company")).to_have_value("Nordwind Robotics")
+    expect(page.get_by_label("Role")).to_have_value("Simulation Engineer")
+    expect(page.get_by_label("The Posting's text")).to_have_value(
+        "You build simulations of towing tanks."
+    )
+    expect(page.get_by_label("Link to the Posting")).to_have_value(
+        "https://www.stellenwerk.example/jobs/4711"
+    )
 
 
 def png_size(content: bytes) -> tuple[int, int]:
@@ -86,41 +77,12 @@ def png_size(content: bytes) -> tuple[int, int]:
     return width, height
 
 
-def test_its_icons_are_served_in_the_two_sizes_a_phone_asks_for(dashboard: TestClient) -> None:
-    address, manifest = manifest_of(dashboard)
+def test_its_icons_are_there_in_the_two_sizes_a_phone_asks_for() -> None:
     sizes = set()
-
-    for icon in manifest["icons"]:
-        served = dashboard.get(urljoin(address, icon["src"]))
-        assert served.status_code == 200
-        assert served.headers["content-type"] == icon["type"] == "image/png"
-        width, height = png_size(served.content)
+    for icon in MANIFEST["icons"]:
+        width, height = png_size((PUBLIC / icon["src"].lstrip("/")).read_bytes())
         assert icon["sizes"] == f"{width}x{height}"
         sizes.add(icon["sizes"])
 
     assert sizes == {"192x192", "512x512"}
-    assert {icon.get("purpose", "any") for icon in manifest["icons"]} == {"any", "maskable"}
-
-
-def test_no_service_worker_is_registered(
-    dashboard: TestClient, write_application: WriteApplication
-) -> None:
-    write_application(
-        "nordwind-robotics/2026-09-18-simulation-engineer",
-        "company: Nordwind Robotics\nrole: Simulation Engineer\ndate: 2026-09-18\nstatus: todo\n",
-    )
-    pages = [
-        "/",
-        "/applications/new",
-        "/applications/nordwind-robotics/2026-09-18-simulation-engineer",
-        "/proposals",
-        "/sources",
-        "/documents",
-    ]
-
-    for page in pages:
-        served = dashboard.get(page)
-        assert served.status_code == 200
-        assert "serviceWorker" not in served.text
-    _, manifest = manifest_of(dashboard)
-    assert "serviceworker" not in manifest
+    assert {icon.get("purpose", "any") for icon in MANIFEST["icons"]} == {"any", "maskable"}

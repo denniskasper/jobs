@@ -1,23 +1,26 @@
-"""A first Revision of a Letter: asked for with a button on the Application's page, fetched in the
+"""A first Revision of a Letter: asked for from the Application's page, fetched in the
 background, shown as a difference, and written to the Letter when accepted.
 
 Every Application, Posting, Brief, Notes and answer here is invented.
 """
 
-import html
-import re
 from pathlib import Path
+from typing import Any
 
 import yaml
 from starlette.testclient import TestClient
 
 from conftest import (
+    Answer,
     Pages,
     RememberedCommits,
     ScriptedModel,
     SettableClock,
     WriteApplication,
+    do,
     fetch_next_answer,
+    look,
+    refused,
 )
 from jobs.web import create_app
 
@@ -26,7 +29,7 @@ FOLDER = "tuhh/2026-09-01-research-engineer"
 # no Posting, and a first version is asked for only where there are Notes then.
 BARE = "company: TUHH\nrole: Research Engineer\ndate: 2026-09-01\nstatus: todo\n"
 RECORD = BARE + "notes: I want to work on test rigs.\n"
-PAGE = f"/applications/{FOLDER}"
+PAGE = f"/api/applications/{FOLDER}"
 
 BRIEF = "I write plainly and in the first person. I never claim to have led a team."
 
@@ -36,7 +39,18 @@ BODY = (
     "towing tanks are where I learned to measure before I believe.\n\n"
     "Kind regards"
 )
+# The paragraphs of that body, set as they will read in the Letter.
+FIRST = [
+    "<strong>Application as Research Engineer</strong>",
+    "Dear Dr. Musterfrau,",
+    "towing tanks are where I learned to measure before I believe.",
+    "Kind regards",
+]
 ANSWER = f"Here is a first version. I left out the salary.\n\n<letter>\n{BODY}\n</letter>\n"
+
+# What asking for a first version and that answer put into the Conversation.
+ASKED = ("applicant", "A first version was asked for.")
+ANSWERED = ("model", "Here is a first version. I left out the salary.")
 
 
 def write_brief(data_dir: Path, text: str = BRIEF) -> None:
@@ -44,54 +58,39 @@ def write_brief(data_dir: Path, text: str = BRIEF) -> None:
     (data_dir / "brief.md").write_text(text, encoding="utf-8")
 
 
-def ask_for_a_first_version(dashboard: TestClient) -> str:
-    """Press the button the page offers, and give back the page it leads to."""
-    opened = dashboard.get(PAGE).text
-    (action,) = re.findall(
-        r'<form[^>]*action="([^"]+)"[^>]*>(?:(?!</form>).)*Ask for a first version',
-        opened,
-        re.DOTALL,
+def ask_for_a_first_version(dashboard: TestClient) -> Answer:
+    """Ask for a first version where the page offers it, and give back the page as it stands
+    then."""
+    assert look(dashboard, PAGE)["letter"]["first_version_can_be_asked_for"]
+    return do(dashboard, f"{PAGE}/letter/ask")
+
+
+def accept(dashboard: TestClient) -> Answer:
+    """Accept the Revision the page shows, and give back the page as it stands then."""
+    assert difference_on(look(dashboard, PAGE)) is not None
+    return do(dashboard, f"{PAGE}/letter/accept")
+
+
+def difference_on(page: Answer) -> list[Any] | None:
+    """What a page shows of the Revision that waits, paragraph for paragraph: a first version as
+    it will read, and any other as the spans that were added, were removed and stayed. None when
+    nothing waits."""
+    letter = page["letter"]
+    shown: list[Any] | None = (
+        letter["first_version"] if letter["difference"] is None else letter["difference"]
     )
-    asked: str = dashboard.post(html.unescape(action)).text
-    return asked
+    assert letter["revision_waits"] is (shown is not None)
+    return shown
 
 
-def accept(dashboard: TestClient, page: str) -> str:
-    """Press Accept under the difference a page shows, and give back the page it leads to."""
-    (action,) = re.findall(
-        r'<form[^>]*action="([^"]+)"[^>]*>(?:(?!</form>).)*>Accept<', page, re.DOTALL
-    )
-    accepted: str = dashboard.post(html.unescape(action)).text
-    return accepted
+def spans(*paragraph: tuple[str, str]) -> list[dict[str, str]]:
+    """A paragraph of a difference: what became of each run of words, and the words."""
+    return [{"change": change, "text": text} for change, text in paragraph]
 
 
-def part(page: str, title: str) -> str:
-    """One of the three parts of the page, as the words a reader gets."""
-    (found,) = re.findall(
-        rf'<section[^>]*aria-labelledby="{title}-title">(.*?)</section>', page, re.DOTALL
-    )
-    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", found)).split())
-
-
-def difference_on(page: str) -> list[list[tuple[str, str]]] | None:
-    """The difference a page shows, paragraph for paragraph: what was added, what was removed
-    and what stayed, in order. None when the page shows none."""
-    found = re.search(r'<div class="difference[^"]*"[^>]*>(.*?)</div>', page, re.DOTALL)
-    if not found:
-        return None
-    paragraphs = []
-    for paragraph in re.findall(r"<p>(.*?)</p>", found[1], re.DOTALL):
-        spans = re.findall(r"<(ins|del)>(.*?)</\1>|([^<]+)", paragraph, re.DOTALL)
-        paragraphs.append(
-            [
-                (
-                    {"ins": "added", "del": "removed", "": "same"}[tag],
-                    html.unescape(re.sub(r"<[^>]+>", "", text or same)),
-                )
-                for tag, text, same in spans
-            ]
-        )
-    return paragraphs
+def said_on(page: Answer) -> list[tuple[str, str]]:
+    """The Conversation a page shows, in order: who each message is from, and its words."""
+    return [(each["author"], each["text"]) for each in page["letter"]["messages"]]
 
 
 def letter_path(data_dir: Path) -> Path:
@@ -110,16 +109,15 @@ def test_without_a_brief_asking_is_refused_and_the_page_says_what_to_write(
 ) -> None:
     write_application(FOLDER, RECORD)
 
-    refused = dashboard.post(f"{PAGE}/letter/ask")
+    why = refused(dashboard, f"{PAGE}/letter/ask")
 
-    assert refused.status_code == 422
-    assert "There is no Brief" in refused.text
-    assert "brief.md" in refused.text
+    assert "There is no Brief" in why
+    assert "brief.md" in why
     fetch_next_answer(dashboard)
     assert model.asked == []
     assert not conversation_path(data_dir).exists()
     # Nothing was asked, so it can be once the Brief is written.
-    assert "Ask for a first version" in dashboard.get(PAGE).text
+    assert look(dashboard, PAGE)["letter"]["first_version_can_be_asked_for"]
 
 
 def test_a_brief_with_nothing_in_it_is_no_brief(
@@ -128,10 +126,9 @@ def test_a_brief_with_nothing_in_it_is_no_brief(
     write_application(FOLDER, RECORD)
     write_brief(data_dir, " \n")
 
-    refused = dashboard.post(f"{PAGE}/letter/ask")
+    why = refused(dashboard, f"{PAGE}/letter/ask")
 
-    assert refused.status_code == 422
-    assert "There is no Brief" in refused.text
+    assert "There is no Brief" in why
 
 
 def test_asking_shows_the_request_as_under_way_and_asks_the_model_nothing_yet(
@@ -148,9 +145,9 @@ def test_asking_shows_the_request_as_under_way_and_asks_the_model_nothing_yet(
     asked = ask_for_a_first_version(dashboard)
 
     assert model.asked == []
-    assert "An answer is under way" in part(asked, "conversation")
-    assert "A first version was asked for." in part(asked, "conversation")
-    assert "Ask for a first version" not in asked
+    assert asked["letter"]["under_way"]
+    assert said_on(asked) == [ASKED]
+    assert not asked["letter"]["first_version_can_be_asked_for"]
     assert not letter_path(data_dir).exists()
     assert committer.commits == []
 
@@ -166,10 +163,9 @@ def test_a_first_version_cannot_be_asked_for_twice(
     model.answers += [ANSWER, ANSWER]
     ask_for_a_first_version(dashboard)
 
-    refused = dashboard.post(f"{PAGE}/letter/ask")
+    why = refused(dashboard, f"{PAGE}/letter/ask")
 
-    assert refused.status_code == 422
-    assert "already been asked for" in refused.text
+    assert "already been asked for" in why
     fetch_next_answer(dashboard)
     fetch_next_answer(dashboard)
     assert len(model.asked) == 1
@@ -259,17 +255,12 @@ def test_an_answer_shows_its_message_and_its_body_as_a_difference_against_nothin
 
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
-    assert "Here is a first version. I left out the salary." in part(page, "conversation")
-    assert "under way" not in part(page, "conversation")
-    assert difference_on(page) == [
-        [("added", "Application as Research Engineer")],
-        [("added", "Dear Dr. Musterfrau,")],
-        [("added", "towing tanks are where I learned to measure before I believe.")],
-        [("added", "Kind regards")],
-    ]
+    page = look(dashboard, PAGE)
+    assert said_on(page) == [ASKED, ANSWERED]
+    assert not page["letter"]["under_way"]
+    assert difference_on(page) == FIRST
     # The delimiters are the code's, and never the reader's.
-    assert "<letter>" not in html.unescape(page)
+    assert "<letter>" not in dashboard.get(PAGE).text
     assert not letter_path(data_dir).exists()
     assert [commit.paths for commit in committer.commits] == [[conversation_path(data_dir)]]
     assert BODY in yaml.safe_load(conversation_path(data_dir).read_text(encoding="utf-8")).values()
@@ -287,13 +278,14 @@ def test_a_first_version_reads_as_the_letter_it_would_make_with_nothing_marked(
     ask_for_a_first_version(dashboard)
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
+    page = look(dashboard, PAGE)
 
     # Everything in it is new, so marking it says nothing: it is set as it will read.
-    assert '<div class="difference first" data-citable>' in page
-    assert "<strong>Application as Research Engineer</strong>" in page
-    assert "**" not in part(page, "letter")
-    assert "A first version is waiting" in part(page, "letter")
+    assert page["letter"]["difference"] is None
+    assert page["letter"]["first_version"] == FIRST
+    # And it is no Letter until it is accepted.
+    assert page["letter"]["revision_waits"]
+    assert page["letter"]["letter"] == ""
 
 
 def test_a_models_message_reads_as_the_markdown_it_was_written_in(
@@ -311,11 +303,14 @@ def test_a_models_message_reads_as_the_markdown_it_was_written_in(
     ask_for_a_first_version(dashboard)
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
+    asked, answered = look(dashboard, PAGE)["letter"]["messages"]
 
-    assert "<li><strong>The hook</strong>: test rigs.</li>" in page
-    assert "&lt;b&gt;No markup&lt;/b&gt; runs." in page
-    assert "**" not in part(page, "conversation")
+    assert answered["html"] == (
+        "<p>What I did:</p>\n<ul>\n<li><strong>The hook</strong>: test rigs.</li>\n"
+        "<li>&lt;b&gt;No markup&lt;/b&gt; runs.</li>\n</ul>\n"
+    )
+    # What the applicant wrote is no Markdown.
+    assert asked["html"] is None
 
 
 def test_accepting_writes_the_letter_and_commits_it_with_the_conversation(
@@ -331,7 +326,7 @@ def test_accepting_writes_the_letter_and_commits_it_with_the_conversation(
     ask_for_a_first_version(dashboard)
     fetch_next_answer(dashboard)
 
-    accepted = accept(dashboard, dashboard.get(PAGE).text)
+    accepted = accept(dashboard)
 
     assert letter_path(data_dir).read_text(encoding="utf-8") == BODY + "\n"
     assert [sorted(commit.paths) for commit in committer.commits[1:]] == [
@@ -343,11 +338,9 @@ def test_accepting_writes_the_letter_and_commits_it_with_the_conversation(
     assert "accepted" in kept
     assert "Here is a first version." in kept
     assert difference_on(accepted) is None
-    assert "towing tanks are where I learned to measure before I believe." in part(
-        accepted, "letter"
-    )
-    assert "Accepted" in part(accepted, "conversation")
-    assert "Ask for a first version" not in accepted
+    assert accepted["letter"]["letter"] == BODY
+    assert accepted["letter"]["messages"][-1]["revision"] == "accepted"
+    assert not accepted["letter"]["first_version_can_be_asked_for"]
 
 
 def test_accepting_when_no_revision_waits_is_refused_and_writes_nothing(
@@ -359,10 +352,9 @@ def test_accepting_when_no_revision_waits_is_refused_and_writes_nothing(
     write_application(FOLDER, RECORD)
     write_brief(data_dir)
 
-    refused = dashboard.post(f"{PAGE}/letter/accept")
+    why = refused(dashboard, f"{PAGE}/letter/accept")
 
-    assert refused.status_code == 422
-    assert "No Revision is waiting" in refused.text
+    assert "No Revision is waiting" in why
     assert not letter_path(data_dir).exists()
     assert committer.commits == []
 
@@ -381,10 +373,9 @@ def test_an_accepted_letter_that_could_not_be_committed_says_so_and_is_written(
     fetch_next_answer(dashboard)
     committer.commit_failure = "the disk is full"
 
-    accepted = dashboard.post(f"{PAGE}/letter/accept")
+    why = refused(dashboard, f"{PAGE}/letter/accept", 500)
 
-    assert accepted.status_code == 500
-    assert "could not be committed: the disk is full" in accepted.text
+    assert "could not be committed: the disk is full" in why
     assert letter_path(data_dir).read_text(encoding="utf-8") == BODY + "\n"
 
 
@@ -409,21 +400,21 @@ def test_a_difference_is_at_word_level_within_the_paragraphs_of_the_letter_as_it
         encoding="utf-8",
     )
 
-    page = dashboard.get(PAGE).text
+    page = look(dashboard, PAGE)
 
     assert difference_on(page) == [
-        [("same", "Dear Dr. Musterfrau,")],
-        [
+        spans(("same", "Dear Dr. Musterfrau,")),
+        spans(
             ("same", "I build "),
             ("added", "and calibrate "),
             ("same", "test rigs for "),
             ("removed", "towing "),
             ("added", "wave "),
             ("same", "tanks."),
-        ],
-        [("removed", "I like boats.")],
-        [("same", "Kind regards")],
-        [("added", "P.S. I sail.")],
+        ),
+        spans(("removed", "I like boats.")),
+        spans(("same", "Kind regards")),
+        spans(("added", "P.S. I sail.")),
     ]
 
 
@@ -439,9 +430,9 @@ def test_a_model_that_cannot_be_asked_leaves_the_request_without_an_answer(
 
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
-    assert "under way" not in part(page, "conversation")
-    assert "No answer came" in part(page, "conversation")
+    page = look(dashboard, PAGE)
+    assert not page["letter"]["under_way"]
+    assert page["letter"]["unanswered"]
     assert difference_on(page) is None
     assert not letter_path(data_dir).exists()
     assert committer.commits == []
@@ -461,9 +452,9 @@ def test_an_answer_whose_body_cannot_be_told_from_its_message_proposes_nothing(
 
     fetch_next_answer(dashboard)
 
-    page = dashboard.get(PAGE).text
+    page = look(dashboard, PAGE)
     assert difference_on(page) is None
-    assert "Here it is." not in page
+    assert said_on(page) == [ASKED]
     assert committer.commits == []
 
 
@@ -474,13 +465,12 @@ def test_a_conversation_that_cannot_be_read_says_why_and_the_page_still_opens(
     write_brief(data_dir)
     conversation_path(data_dir).write_text("messages: [unclosed\n", encoding="utf-8")
 
-    page = dashboard.get(PAGE)
-    refused = dashboard.post(f"{PAGE}/letter/ask")
+    page = look(dashboard, PAGE)
+    why = refused(dashboard, f"{PAGE}/letter/ask")
 
-    assert page.status_code == 200
-    assert "not valid YAML" in part(page.text, "conversation")
-    assert "Ask for a first version" not in page.text
-    assert refused.status_code == 422
+    assert "not valid YAML" in page["letter"]["problem"]
+    assert not page["letter"]["first_version_can_be_asked_for"]
+    assert "not valid YAML" in why
     assert conversation_path(data_dir).read_text(encoding="utf-8") == "messages: [unclosed\n"
 
 
@@ -491,9 +481,7 @@ def test_asking_about_a_folder_that_names_no_application_is_not_found(
     write_brief(data_dir)
 
     for action in ("ask", "accept"):
-        missing = dashboard.post(f"/applications/tuhh/2026-09-01-gone/letter/{action}")
-
-        assert missing.status_code == 404
+        refused(dashboard, f"/api/applications/tuhh/2026-09-01-gone/letter/{action}", 404)
     assert not (data_dir / "applications" / "tuhh" / "2026-09-01-gone").exists()
 
 

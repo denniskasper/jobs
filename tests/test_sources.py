@@ -1,9 +1,8 @@
-"""Registering a Source by URL, editing its config and disabling it, through the HTTP surface.
+"""Registering a Source by URL, editing its config and disabling it, through the API.
 
 Every page here is invented, as is every host.
 """
 
-import html
 import json
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,18 @@ import pytest
 import yaml
 from starlette.testclient import TestClient
 
-from conftest import Pages, RememberedCommits, ScriptedModel, register, try_again
+from conftest import (
+    Answer,
+    Pages,
+    RememberedCommits,
+    ScriptedModel,
+    do,
+    hand_in_and_explore,
+    look,
+    refused,
+    refused_registration,
+    register,
+)
 from jobs.fetching import walk
 from jobs.sources import list_sources
 
@@ -70,6 +80,16 @@ def read_source_file(data_dir: Path, name: str) -> dict[str, Any]:
     return record
 
 
+def listed(dashboard: TestClient) -> Answer:
+    """The only Source on the Sources page, as its line has it, with no file that could not be
+    read."""
+    page = look(dashboard, "/api/sources")
+    assert page["problems"] == []
+    [source] = page["sources"]
+    found: Answer = source
+    return found
+
+
 def test_registering_a_url_saves_a_source_with_a_readable_config(
     dashboard: TestClient, data_dir: Path, network: Pages, committer: RememberedCommits
 ) -> None:
@@ -77,7 +97,7 @@ def test_registering_a_url_saves_a_source_with_a_readable_config(
 
     registered = register(dashboard, POSTING.format(101))
 
-    assert POSTING.format(101) in registered
+    assert registered["source"]["url"] == POSTING.format(101)
     record = read_source_file(data_dir, "portal-example-jobs-posting-101")
     assert record["url"] == POSTING.format(101)
     assert record["enabled"] is True
@@ -136,8 +156,11 @@ def test_the_config_records_its_provenance(
     assert provenance["derived"].isoformat() == "2026-09-18T09:30:00+00:00"
     assert provenance["model"] == "scripted-model"
     assert provenance["schema"] == 2
-    assert "2026-09-18 09:30" in registered
-    assert "scripted-model" in registered
+    assert registered["source"]["provenance"] == {
+        "derived": "2026-09-18T09:30:00Z",
+        "model": "scripted-model",
+        "config_schema": 2,
+    }
 
 
 def test_contact_addresses_found_on_the_way_are_recorded(
@@ -149,7 +172,7 @@ def test_contact_addresses_found_on_the_way_are_recorded(
     registered = register(dashboard, INSTITUTE, label="Hafenstadt")
 
     assert read_source_file(data_dir, "hafenstadt")["config"]["contacts"] == [OFFICE]
-    assert OFFICE in registered
+    assert registered["source"]["contacts"] == [OFFICE]
 
 
 def test_a_plain_language_filter_rule_becomes_a_config_rule(
@@ -173,7 +196,7 @@ def test_a_plain_language_filter_rule_becomes_a_config_rule(
     [source] = list_sources(data_dir).sources
     walked = walk(source.url, source.config, network, sleep=lambda seconds: None)
     assert [posting.role for posting in walked.postings] == ["Doctoral researcher"]
-    assert words in dashboard.get("/sources").text
+    assert listed(dashboard)["keeps"] == [words]
 
 
 def test_the_dashboard_shows_the_label_rather_than_the_url(
@@ -182,10 +205,8 @@ def test_the_dashboard_shows_the_label_rather_than_the_url(
     network.serve(POSTING.format(101), posting_page("101", "Doctoral researcher", "F-26-101-M8"))
     register(dashboard, POSTING.format(101), label="Hafenstadt Portal")
 
-    page = dashboard.get("/sources")
-
-    assert "Hafenstadt Portal" in page.text
-    assert POSTING.format(101) not in page.text
+    assert listed(dashboard)["title"] == "Hafenstadt Portal"
+    assert POSTING.format(101) not in dashboard.get("/api/sources").text
 
 
 def test_a_source_without_a_label_is_shown_by_its_url(
@@ -194,7 +215,7 @@ def test_a_source_without_a_label_is_shown_by_its_url(
     network.serve(POSTING.format(101), posting_page("101", "Doctoral researcher", "F-26-101-M8"))
     register(dashboard, POSTING.format(101))
 
-    assert POSTING.format(101) in dashboard.get("/sources").text
+    assert listed(dashboard)["title"] == POSTING.format(101)
 
 
 def test_a_config_edited_by_hand_takes_effect_without_registering_again(
@@ -209,10 +230,10 @@ def test_a_config_edited_by_hand_takes_effect_without_registering_again(
     record["config"]["filters"] = [{"field": "role", "pattern": "engineer"}]
     path.write_text(yaml.safe_dump(record), encoding="utf-8")
 
-    page = dashboard.get("/sources")
+    shown = listed(dashboard)
 
-    assert "Hafenstadt Fluid Dynamics" in page.text
-    assert "role matching engineer" in page.text
+    assert shown["title"] == "Hafenstadt Fluid Dynamics"
+    assert shown["keeps"] == ["role matching engineer"]
     [source] = list_sources(data_dir).sources
     walked = walk(source.url, source.config, network, sleep=lambda seconds: None)
     assert [posting.role for posting in walked.postings] == ["Laboratory engineer"]
@@ -226,10 +247,10 @@ def test_a_config_edited_on_the_dashboard_is_written_and_committed(
     path = data_dir / "sources" / "hafenstadt.yaml"
     edited = path.read_text(encoding="utf-8").replace("interval: 1.0", "interval: 5.0")
 
-    saved = dashboard.post("/sources/hafenstadt", data={"text": edited})
+    saved = do(dashboard, "/api/sources/hafenstadt", text=edited)
 
-    assert saved.status_code == 200
-    assert "interval: 5.0" in saved.text
+    assert "interval: 5.0" in edited
+    assert saved["text"] == edited
     assert path.read_text(encoding="utf-8") == edited
     assert [commit.message for commit in committer.commits] == [
         "Register Source hafenstadt",
@@ -237,7 +258,7 @@ def test_a_config_edited_on_the_dashboard_is_written_and_committed(
     ]
 
 
-def test_an_edit_that_cannot_be_read_as_a_source_is_refused_and_kept_on_the_page(
+def test_an_edit_that_cannot_be_read_as_a_source_is_refused_and_not_written(
     dashboard: TestClient, data_dir: Path, network: Pages, committer: RememberedCommits
 ) -> None:
     network.serve(POSTING.format(101), posting_page("101", "Doctoral researcher", "F-26-101-M8"))
@@ -246,11 +267,10 @@ def test_an_edit_that_cannot_be_read_as_a_source_is_refused_and_kept_on_the_page
     before = path.read_text(encoding="utf-8")
     edited = before.replace("hops: []", "hops:\n  - follow: '/jobs/(unclosed'")
 
-    refused = dashboard.post("/sources/hafenstadt", data={"text": edited})
+    why = refused(dashboard, "/api/sources/hafenstadt", text=edited)
 
-    assert refused.status_code == 422
-    assert "is not a regular expression" in refused.text
-    assert "/jobs/(unclosed" in refused.text
+    assert "a hop's follow '/jobs/(unclosed' is not a regular expression" in why
+    assert look(dashboard, "/api/sources/hafenstadt")["text"] == before
     assert path.read_text(encoding="utf-8") == before
     assert len(committer.commits) == 1
 
@@ -262,12 +282,16 @@ def test_a_source_file_that_cannot_be_read_is_listed_as_a_problem(
     path.parent.mkdir()
     path.write_text("url: https://careers.example/\nconfig:\n  strategy: guesswork\n")
 
-    page = dashboard.get("/sources")
+    page = look(dashboard, "/api/sources")
 
-    assert page.status_code == 200
-    assert "1 Source file could not be read" in page.text
-    assert "strategy is &#39;guesswork&#39;" in page.text
-    assert "guesswork" in dashboard.get("/sources/broken").text
+    assert page["sources"] == []
+    [problem] = page["problems"]
+    assert problem["name"] == "broken"
+    assert "strategy is 'guesswork'" in problem["reason"]
+    itself = look(dashboard, "/api/sources/broken")
+    assert itself["source"] is None
+    assert itself["problem"] == problem["reason"]
+    assert itself["text"] == path.read_text(encoding="utf-8")
 
 
 def test_a_url_with_no_way_to_any_posting_is_refused_and_nothing_is_registered(
@@ -282,15 +306,22 @@ def test_a_url_with_no_way_to_any_posting_is_refused_and_nothing_is_registered(
     )
     model.answers = [json.dumps({"nothing": "the page is about bread, not about positions"})]
 
-    refused = register(dashboard, "https://bakery.example/", label="Bakery")
+    ended = hand_in_and_explore(dashboard, "https://bakery.example/", label="Bakery")
 
-    assert "No way to extract Postings from https://bakery.example/ was found" in refused
-    assert "the page is about bread" in refused
+    assert isinstance(ended, dict)
+    assert ended["state"] == "refused"
+    why = ended["said"]
+    assert "No way to extract Postings from https://bakery.example/ was found" in why
+    assert "the page is about bread" in why
     assert (
         "(structured-record: the page yielded no Postings; "
-        "selectors: there are no selectors to read the page with)" in refused
+        "selectors: there are no selectors to read the page with)" in why
     )
-    assert 'value="https://bakery.example/"' in try_again(dashboard, refused)
+    assert (ended["url"], ended["label"], ended["rule"]) == (
+        "https://bakery.example/",
+        "Bakery",
+        "",
+    )
     assert not (data_dir / "sources").exists()
     assert committer.commits == []
 
@@ -304,9 +335,9 @@ def test_links_that_lead_to_no_posting_are_refused(
     network.serve("https://bakery.example/bread", "<html><body>Rye, wheat.</body></html>")
     model.answers = [json.dumps({"follow": "/bread"}), json.dumps({"nothing": "only bread"})]
 
-    refused = register(dashboard, "https://bakery.example/")
+    why = refused_registration(dashboard, "https://bakery.example/")
 
-    assert "https://bakery.example/bread carries none" in refused
+    assert "https://bakery.example/bread carries none" in why
     assert not (data_dir / "sources").exists()
 
 
@@ -316,16 +347,16 @@ def test_a_pattern_that_matches_no_link_is_refused(
     serve_institute(network)
     model.answers = [json.dumps({"follow": "/careers/"})]
 
-    refused = register(dashboard, INSTITUTE)
+    why = refused_registration(dashboard, INSTITUTE)
 
-    assert "matches no link on the page" in refused
+    assert "matches no link on the page" in why
     assert not (data_dir / "sources").exists()
 
 
 def test_a_url_that_cannot_be_fetched_is_refused(dashboard: TestClient, data_dir: Path) -> None:
-    refused = register(dashboard, "https://unreachable.example/jobs")
+    why = refused_registration(dashboard, "https://unreachable.example/jobs")
 
-    assert "Nothing could be fetched" in refused
+    assert "Nothing could be fetched" in why
     assert not (data_dir / "sources").exists()
 
 
@@ -334,18 +365,18 @@ def test_a_page_that_is_gone_is_refused(
 ) -> None:
     network.serve("https://careers.example/jobs", 404)
 
-    refused = register(dashboard, "https://careers.example/jobs")
+    why = refused_registration(dashboard, "https://careers.example/jobs")
 
-    assert "https://careers.example/jobs answered 404" in refused
+    assert "https://careers.example/jobs answered 404" in why
     assert not (data_dir / "sources").exists()
 
 
 def test_something_that_is_not_a_web_address_is_refused(
     dashboard: TestClient, data_dir: Path, network: Pages
 ) -> None:
-    refused = register(dashboard, "file:///etc/passwd")
+    why = refused_registration(dashboard, "file:///etc/passwd")
 
-    assert "has to be a web address" in refused
+    assert "has to be a web address" in why
     assert network.fetched == []
     assert not (data_dir / "sources").exists()
 
@@ -355,9 +386,9 @@ def test_registration_is_refused_when_the_model_cannot_be_asked(
 ) -> None:
     serve_institute(network)
 
-    refused = register(dashboard, INSTITUTE)
+    why = refused_registration(dashboard, INSTITUTE)
 
-    assert "could not be asked" in refused
+    assert "could not be asked" in why
     assert not (data_dir / "sources").exists()
 
 
@@ -367,9 +398,9 @@ def test_an_answer_from_the_model_that_cannot_be_read_is_refused(
     serve_institute(network)
     model.answers = ["I would follow the portal link."]
 
-    refused = register(dashboard, INSTITUTE)
+    why = refused_registration(dashboard, INSTITUTE)
 
-    assert "answer could not be read" in refused
+    assert "answer could not be read" in why
     assert not (data_dir / "sources").exists()
 
 
@@ -390,10 +421,12 @@ def test_a_rule_that_cannot_be_turned_into_a_config_rule_is_refused(
     network.serve(POSTING.format(101), posting_page("101", "Doctoral researcher", "F-26-101-M8"))
     model.answers = [json.dumps({"nothing": "whether a team is nice is not written anywhere"})]
 
-    refused = register(dashboard, POSTING.format(101), rule="only nice teams")
+    ended = hand_in_and_explore(dashboard, POSTING.format(101), rule="only nice teams")
 
-    assert "whether a team is nice is not written anywhere" in refused
-    assert 'value="only nice teams"' in try_again(dashboard, refused)
+    assert isinstance(ended, dict)
+    assert ended["state"] == "refused"
+    assert "whether a team is nice is not written anywhere" in ended["said"]
+    assert ended["rule"] == "only nice teams"
     assert not (data_dir / "sources").exists()
 
 
@@ -404,9 +437,9 @@ def test_registering_under_a_label_already_taken_is_refused(
     network.serve(POSTING.format(102), posting_page("102", "Laboratory engineer", "F-26-102-K3"))
     register(dashboard, POSTING.format(101), label="Hafenstadt")
 
-    refused = register(dashboard, POSTING.format(102), label="Hafenstadt")
+    why = refused_registration(dashboard, POSTING.format(102), label="Hafenstadt")
 
-    assert "already a Source called hafenstadt" in refused
+    assert "already a Source called hafenstadt" in why
     assert read_source_file(data_dir, "hafenstadt")["url"] == POSTING.format(101)
 
 
@@ -418,18 +451,19 @@ def test_a_source_can_be_disabled_and_enabled_without_being_deleted(
     path = data_dir / "sources" / "hafenstadt.yaml"
     path.write_text(f"# checked by hand\n{path.read_text(encoding='utf-8')}", encoding="utf-8")
 
-    disabled = dashboard.post("/sources/hafenstadt/enabled", data={"enabled": "false"})
+    disabled = do(dashboard, "/api/sources/hafenstadt/enabled", enabled=False)
 
-    assert "Disabled" in disabled.text
-    assert "Disabled" in dashboard.get("/sources").text
+    assert disabled["source"]["enabled"] is False
+    assert listed(dashboard)["enabled"] is False
     record = read_source_file(data_dir, "hafenstadt")
     assert record["enabled"] is False
     assert record["config"]["strategy"] == "structured-record"
     assert path.read_text(encoding="utf-8").startswith("# checked by hand\n")
     assert committer.commits[-1].message == "Disable Source hafenstadt"
 
-    dashboard.post("/sources/hafenstadt/enabled", data={"enabled": "true"})
+    enabled = do(dashboard, "/api/sources/hafenstadt/enabled", enabled=True)
 
+    assert enabled["source"]["enabled"] is True
     assert read_source_file(data_dir, "hafenstadt")["enabled"] is True
     assert committer.commits[-1].message == "Enable Source hafenstadt"
 
@@ -443,11 +477,11 @@ def test_only_registration_asks_the_model(
     assert len(model.asked) == 2
     path = data_dir / "sources" / "hafenstadt.yaml"
 
-    dashboard.get("/sources")
-    dashboard.get("/sources/hafenstadt")
+    look(dashboard, "/api/sources")
+    look(dashboard, "/api/sources/hafenstadt")
     edited = path.read_text(encoding="utf-8").replace("interval: 1.0", "interval: 5.0")
-    dashboard.post("/sources/hafenstadt", data={"text": edited})
-    dashboard.post("/sources/hafenstadt/enabled", data={"enabled": "false"})
+    do(dashboard, "/api/sources/hafenstadt", text=edited)
+    do(dashboard, "/api/sources/hafenstadt/enabled", enabled=False)
     [source] = list_sources(data_dir).sources
     walk(source.url, source.config, network, sleep=lambda seconds: None)
 
@@ -487,7 +521,7 @@ def test_a_listing_that_needs_a_browser_is_derived_through_one_and_records_the_r
     assert config["hops"] == [{"follow": r"/jobs/posting/\d+", "render": "browser"}]
     assert config["render"] == "static"
     assert "unfinished" not in config
-    assert "Cannot be polled" not in registered
+    assert registered["source"]["not_pollable"] is None
     assert POSTING.format(101) in model.asked[1]
     assert '"browser"' not in model.asked[1]
 
@@ -502,10 +536,11 @@ def test_a_source_derived_through_a_browser_is_polled_without_the_static_fetch(
     register(dashboard, CAREERS, label="Careers")
     network.fetched.clear()
 
-    dashboard.post("/sources/careers/poll")
+    do(dashboard, "/api/sources/careers/poll")
 
     assert network.fetched == [POSTING.format(101)]
-    assert "Doctoral researcher" in dashboard.get("/proposals").text
+    proposals = do(dashboard, "/api/proposals/show")["proposals"]
+    assert [each["role"] for each in proposals] == ["Doctoral researcher"]
 
 
 def test_a_page_that_only_carries_its_posting_once_rendered_is_read_in_a_browser(
@@ -530,9 +565,9 @@ def test_a_rendered_page_that_still_leads_nowhere_is_refused(
     network.show(CAREERS, SHELL)
     model.answers = [json.dumps({"browser": True}), json.dumps({"browser": True})]
 
-    refused = register(dashboard, CAREERS, label="Careers")
+    why = refused_registration(dashboard, CAREERS, label="Careers")
 
-    assert "even rendered in a browser" in refused
+    assert "even rendered in a browser" in why
     assert not (data_dir / "sources").exists()
 
 
@@ -547,24 +582,24 @@ def test_where_there_is_no_browser_such_a_listing_is_registered_and_visibly_cann
     config = read_source_file(data_dir, "careers")["config"]
     assert config["render"] == "browser"
     assert "needs a browser" in config["unfinished"]
-    assert "Cannot be polled" in registered
-    listing = dashboard.get("/sources")
-    assert "Cannot be polled" in listing.text
-    assert "needs a browser" in listing.text
+    assert registered["source"]["not_pollable"] == config["unfinished"]
+    assert listed(dashboard)["not_pollable"] == config["unfinished"]
 
 
 def test_a_source_that_does_not_exist_is_not_found(dashboard: TestClient) -> None:
-    assert dashboard.get("/sources/nowhere").status_code == 404
-    assert dashboard.post("/sources/nowhere/enabled", data={"enabled": "false"}).status_code == 404
-    assert dashboard.get("/sources/..%2Fapplications").status_code == 404
+    missing = dashboard.get("/api/sources/nowhere")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "There is no Source called nowhere."
+    refused(dashboard, "/api/sources/nowhere/enabled", 404, enabled=False)
+    assert dashboard.get("/api/sources/..%2Fapplications").status_code == 404
 
 
 def test_a_url_no_file_can_be_named_after_needs_a_label(
     dashboard: TestClient, data_dir: Path, network: Pages
 ) -> None:
-    refused = register(dashboard, "https://例え.テスト/")
+    why = refused_registration(dashboard, "https://例え.テスト/")
 
-    assert "needs a label" in refused
+    assert "needs a label" in why
     assert network.fetched == []
     assert not (data_dir / "sources").exists()
 
@@ -578,9 +613,9 @@ def test_links_back_to_a_page_already_read_lead_nowhere(
     )
     model.answers = [json.dumps({"follow": "/jobs"})]
 
-    refused = register(dashboard, "https://careers.example/jobs")
+    why = refused_registration(dashboard, "https://careers.example/jobs")
 
-    assert "leads anywhere new" in refused
+    assert "leads anywhere new" in why
     assert len(model.asked) == 1
     assert not (data_dir / "sources").exists()
 
@@ -594,7 +629,7 @@ def test_disabling_keeps_a_comment_beside_the_value(
     text = path.read_text(encoding="utf-8")
     path.write_text(text.replace("enabled: true", "enabled: true  # for now"), encoding="utf-8")
 
-    dashboard.post("/sources/hafenstadt/enabled", data={"enabled": "false"})
+    do(dashboard, "/api/sources/hafenstadt/enabled", enabled=False)
 
     assert "enabled: false  # for now" in path.read_text(encoding="utf-8")
 
@@ -607,13 +642,13 @@ def test_an_edit_whose_url_is_not_a_web_address_is_refused(
     path = data_dir / "sources" / "hafenstadt.yaml"
     before = path.read_text(encoding="utf-8")
 
-    refused = dashboard.post(
-        "/sources/hafenstadt",
-        data={"text": before.replace(POSTING.format(101), "javascript:alert(1)")},
+    why = refused(
+        dashboard,
+        "/api/sources/hafenstadt",
+        text=before.replace(POSTING.format(101), "javascript:alert(1)"),
     )
 
-    assert refused.status_code == 422
-    assert "url is not a web address" in refused.text
+    assert "url is not a web address" in why
     assert path.read_text(encoding="utf-8") == before
 
 
@@ -624,7 +659,12 @@ def test_a_source_file_with_a_name_that_cannot_be_addressed_is_a_problem(
     path.parent.mkdir()
     path.write_text("url: https://careers.example/\nconfig:\n  strategy: structured-record\n")
 
-    assert "lowercase letters, digits and hyphens" in dashboard.get("/sources").text
+    page = look(dashboard, "/api/sources")
+
+    assert page["sources"] == []
+    [problem] = page["problems"]
+    assert problem["name"] == "My_Source"
+    assert "lowercase letters, digits and hyphens" in problem["reason"]
 
 
 SELECTORS_SOURCE = """\
@@ -667,13 +707,14 @@ def test_a_selectors_config_that_cannot_work_is_a_problem_and_cannot_be_saved(
     good = data_dir / "sources" / "example.yaml"
     good.write_text(SELECTORS_SOURCE, encoding="utf-8")
 
-    listed = html.unescape(dashboard.get("/sources").text)
-    refused = dashboard.post("/sources/example", data={"text": broken})
+    page = look(dashboard, "/api/sources")
+    why = refused(dashboard, "/api/sources/example", text=broken)
 
-    assert "1 Source file could not be read" in listed
-    assert reason in listed
-    assert refused.status_code == 422
-    assert reason in html.unescape(refused.text)
+    assert [each["name"] for each in page["sources"]] == ["example"]
+    [problem] = page["problems"]
+    assert problem["name"] == "broken"
+    assert reason in problem["reason"]
+    assert reason in why
     assert good.read_text(encoding="utf-8") == SELECTORS_SOURCE
     assert committer.commits == []
 
@@ -685,4 +726,4 @@ def test_a_company_may_come_from_a_selector_alone(dashboard: TestClient, data_di
         encoding="utf-8",
     )
 
-    assert "could not be read" not in dashboard.get("/sources").text
+    assert listed(dashboard)["name"] == "example"

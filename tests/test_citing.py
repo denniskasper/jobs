@@ -1,29 +1,17 @@
 """Citing: text selected in the Letter, the Posting or a model's answer is quoted into the
 message about the Letter, in the real browser.
 
-Skips where Chromium cannot start, as the rendering tests do. Every Application, Posting and
-person here is invented.
+Every Application, Posting and person here is invented.
 """
 
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page
-from starlette.applications import Starlette
+from playwright.sync_api import Page, expect
 from starlette.testclient import TestClient
 
 from conftest import ScriptedModel, WriteApplication, fetch_next_answer
-from test_fetching import no_chromium
-from test_letter_answers import new_app  # noqa: F401  # a fixture
-from test_letter_revision import (
-    ANSWER,
-    FOLDER,
-    PAGE,
-    RECORD,
-    ask_for_a_first_version,
-    write_brief,
-)
-from test_waiting import in_the_browser
+from test_letter_revision import ANSWER, FOLDER, RECORD, ask_for_a_first_version, write_brief
 
 POSTING = """\
 company: TUHH
@@ -57,76 +45,72 @@ def select(page: Page, within: str, text: str) -> None:
 
 
 @pytest.fixture
-def waiting_first_version(
+def reader(
+    page: Page,
+    dashboard: TestClient,
     data_dir: Path,
     write_application: WriteApplication,
     model: ScriptedModel,
-    new_app: Starlette,  # noqa: F811
-) -> Starlette:
-    """An Application with a Posting, whose first version waits with the model's answer."""
+) -> Page:
+    """The page of an Application with a Posting, whose first version waits with the model's
+    answer."""
     write_application(FOLDER, RECORD)
     (data_dir / "applications" / FOLDER / "posting.yaml").write_text(POSTING, encoding="utf-8")
     write_brief(data_dir)
-    dashboard = TestClient(new_app)
     model.answers.append(ANSWER)
     ask_for_a_first_version(dashboard)
     fetch_next_answer(dashboard)
-    return new_app
+    page.goto(f"/applications/{FOLDER}")
+    expect(page.get_by_text("A first version is waiting.")).to_be_visible()
+    return page
 
 
 def test_text_selected_in_the_letter_the_posting_and_an_answer_is_quoted_into_the_message(
-    waiting_first_version: Starlette,
+    reader: Page,
 ) -> None:
-    if reason := no_chromium():
-        pytest.skip(reason)
-    with in_the_browser(waiting_first_version) as (page, origin):
-        page.goto(f"{origin}{PAGE}")
-        cite = page.get_by_role("button", name="Cite")
-        assert not cite.is_visible()
+    cite = reader.get_by_role("button", name="Cite")
+    message = reader.get_by_label("Message")
+    expect(cite).to_have_count(0)
 
-        select(page, "#letter", "learned to measure before I believe")
-        cite.click()
+    select(reader, "#letter [data-citable]", "learned to measure before I believe")
+    cite.click()
 
-        assert page.input_value("#message") == "> learned to measure before I believe\n\n"
-        # What is typed goes below the quote.
-        assert page.evaluate("document.activeElement.id") == "message"
-        assert not cite.is_visible()
+    expect(message).to_have_value("> learned to measure before I believe\n\n")
+    # What is typed goes below the quote.
+    expect(message).to_be_focused()
+    expect(cite).to_have_count(0)
 
-        page.keyboard.type("Say it without believe.")
-        select(page, "#posting", "keep their data in order")
-        cite.click()
-        select(page, "#conversation .written-by-model", "I left out the salary.")
-        cite.click()
+    reader.keyboard.type("Say it without believe.")
+    select(reader, "#posting", "keep their data in order")
+    cite.click()
+    select(reader, "#conversation [data-citable]", "I left out the salary.")
+    cite.click()
 
-        assert page.input_value("#message") == (
-            "> learned to measure before I believe\n\n"
-            "Say it without believe.\n\n"
-            "> keep their data in order\n\n"
-            "> I left out the salary.\n\n"
-        )
+    expect(message).to_have_value(
+        "> learned to measure before I believe\n\n"
+        "Say it without believe.\n\n"
+        "> keep their data in order\n\n"
+        "> I left out the salary.\n\n"
+    )
 
 
-def test_text_selected_elsewhere_or_across_parts_offers_nothing_to_cite(
-    waiting_first_version: Starlette,
-) -> None:
-    if reason := no_chromium():
-        pytest.skip(reason)
-    with in_the_browser(waiting_first_version) as (page, origin):
-        page.goto(f"{origin}{PAGE}")
-        cite = page.get_by_role("button", name="Cite")
+def test_text_selected_elsewhere_or_across_parts_offers_nothing_to_cite(reader: Page) -> None:
+    cite = reader.get_by_role("button", name="Cite")
 
-        select(page, ".filed", "TUHH")
-        assert not cite.is_visible()
+    select(reader, "h1", "Research")
+    reader.wait_for_timeout(100)
+    expect(cite).to_have_count(0)
 
-        # From the Posting into the Letter: no one passage of one text.
-        page.evaluate(
-            """() => {
-                const range = document.createRange();
-                range.setStart(document.querySelector('#posting .posting-text').firstChild, 9);
-                range.setEnd(document.querySelectorAll('#letter .difference ins')[1].firstChild, 3);
-                getSelection().removeAllRanges();
-                getSelection().addRange(range);
-                document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
-            }"""
-        )
-        assert not cite.is_visible()
+    # From the Posting into the Letter: no one passage of one text.
+    reader.evaluate(
+        """() => {
+            const range = document.createRange();
+            range.setStart(document.querySelector('#posting [data-citable]').firstChild, 9);
+            range.setEnd(document.querySelectorAll('#letter [data-citable] p')[1].firstChild, 3);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+        }"""
+    )
+    reader.wait_for_timeout(100)
+    expect(cite).to_have_count(0)

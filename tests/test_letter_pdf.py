@@ -14,16 +14,18 @@ from starlette.testclient import TestClient
 
 from conftest import (
     PDF,
+    Answer,
     RememberedCommits,
     RememberedPages,
     ScriptedModel,
     SettableClock,
     WriteApplication,
     fetch_next_answer,
+    look,
+    no_chromium,
 )
 from jobs.applications import Application, Status
 from jobs.printing import ChromiumPrinter, NotPrinted, letter_page
-from test_fetching import no_chromium
 from test_letter_by_hand import save_by_hand
 from test_letter_revision import (
     ANSWER,
@@ -34,15 +36,22 @@ from test_letter_revision import (
     accept,
     ask_for_a_first_version,
     letter_path,
-    part,
     write_brief,
 )
 
+# Where the Letter is asked for as a PDF.
+LETTER_PDF = f"{PAGE}/letter.pdf"
 
-def pdf_on(page: str) -> str | None:
-    """Where the page gets the Letter as a PDF from, or None when it shows none."""
-    found = re.search(r'<iframe[^>]*class="letter-pdf"[^>]*src="([^"]+)"', page)
-    return html.unescape(found[1]) if found else None
+
+def pdf_can_be_shown(page: Answer) -> bool:
+    """Whether a page has a Letter to show as a PDF, and a printer to build it."""
+    return bool(page["letter"]["letter"]) and page["no_letter_printer"] is None
+
+
+def save_address(dashboard: TestClient, address: str) -> None:
+    """Write the employer's address down in the record."""
+    saved = dashboard.post(PAGE, json={"address": address})
+    assert saved.status_code == 200, saved.text
 
 
 def test_a_letter_is_shown_as_a_pdf_the_app_serves(
@@ -51,12 +60,11 @@ def test_a_letter_is_shown_as_a_pdf_the_app_serves(
     write_application(FOLDER, RECORD)
     shown = save_by_hand(dashboard, BODY)
 
-    address = pdf_on(shown)
-    assert address is not None
+    assert pdf_can_be_shown(shown)
     # Showing the page builds nothing: the PDF is built when it is asked for.
     assert printer.printed == []
 
-    served = dashboard.get(address)
+    served = dashboard.get(LETTER_PDF)
 
     assert served.status_code == 200
     assert served.headers["content-type"] == "application/pdf"
@@ -65,17 +73,13 @@ def test_a_letter_is_shown_as_a_pdf_the_app_serves(
     # The next one asked for is built anew: the Letter and the day change under one address.
     assert served.headers["cache-control"] == "no-store"
     # The words are within reach beside it, should the PDF not show.
-    assert "towing tanks are where I learned" in words(
-        re.findall(r'<details class="as-text">(.*?)</details>', shown, re.DOTALL)[0]
-    )
+    assert shown["letter"]["letter"] == BODY
 
 
 def printed_for(dashboard: TestClient, printer: RememberedPages) -> str:
-    """Ask for the PDF the Application's page shows, and give back the page the printer was
-    handed for it."""
-    address = pdf_on(dashboard.get(PAGE).text)
-    assert address is not None
-    assert dashboard.get(address).status_code == 200
+    """Ask for the PDF of the Letter, and give back the page the printer was handed for it."""
+    assert pdf_can_be_shown(look(dashboard, PAGE))
+    assert dashboard.get(LETTER_PDF).status_code == 200
     return printer.printed[-1]
 
 
@@ -120,9 +124,7 @@ def test_the_printed_page_carries_the_employers_address_line_for_line(
     dashboard: TestClient, write_application: WriteApplication, printer: RememberedPages
 ) -> None:
     write_application(FOLDER, RECORD)
-    dashboard.post(
-        PAGE, data={"address": "Hafenstadt Institute\r\nDr. Erika Musterfrau\r\nAm Beispielkai 7"}
-    )
+    save_address(dashboard, "Hafenstadt Institute\r\nDr. Erika Musterfrau\r\nAm Beispielkai 7")
     save_by_hand(dashboard, BODY)
 
     page = printed_for(dashboard, printer)
@@ -184,7 +186,7 @@ def test_a_template_and_a_stylesheet_in_the_data_directory_replace_the_engines(
     printer: RememberedPages,
 ) -> None:
     write_application(FOLDER, RECORD)
-    dashboard.post(PAGE, data={"address": "Hafenstadt Institute\r\nAm Beispielkai 7"})
+    save_address(dashboard, "Hafenstadt Institute\r\nAm Beispielkai 7")
     save_by_hand(dashboard, BODY)
     own = data_dir / "letter"
     own.mkdir()
@@ -242,7 +244,7 @@ def test_a_template_that_cannot_be_used_builds_no_pdf_and_says_why(
     for unusable in ("{% if %}", "{{ sender }}", "{{ date.strftime(1) }}"):
         (data_dir / "letter" / "template.html").write_text(unusable, encoding="utf-8")
 
-        refused = dashboard.get(f"{PAGE}/letter.pdf")
+        refused = dashboard.get(LETTER_PDF)
 
         assert refused.status_code == 422
         assert "letter/template.html could not be used" in refused.text
@@ -258,7 +260,7 @@ def test_a_letter_that_cannot_be_read_builds_no_pdf_and_says_why(
     write_application(FOLDER, RECORD)
     letter_path(data_dir).write_bytes(b"\xff\xfe not text")
 
-    refused = dashboard.get(f"{PAGE}/letter.pdf")
+    refused = dashboard.get(LETTER_PDF)
 
     assert refused.status_code == 422
     assert "letter.md could not be read" in refused.text
@@ -295,8 +297,8 @@ def test_an_application_without_a_letter_shows_no_pdf_and_asks_the_printer_nothi
 ) -> None:
     write_application(FOLDER, RECORD)
 
-    assert pdf_on(dashboard.get(PAGE).text) is None
-    asked_anyway = dashboard.get(f"{PAGE}/letter.pdf")
+    assert not pdf_can_be_shown(look(dashboard, PAGE))
+    asked_anyway = dashboard.get(LETTER_PDF)
 
     assert asked_anyway.status_code == 404
     assert "has no Letter" in asked_anyway.text
@@ -306,7 +308,7 @@ def test_an_application_without_a_letter_shows_no_pdf_and_asks_the_printer_nothi
 def test_no_pdf_is_built_of_an_application_that_is_not_there(
     dashboard: TestClient, printer: RememberedPages
 ) -> None:
-    assert dashboard.get(f"{PAGE}/letter.pdf").status_code == 404
+    assert dashboard.get(LETTER_PDF).status_code == 404
     assert printer.printed == []
 
 
@@ -324,7 +326,7 @@ def test_a_printer_that_fails_is_answered_with_its_reason(
 
     monkeypatch.setattr(printer, "print", fail)
 
-    failed = dashboard.get(f"{PAGE}/letter.pdf")
+    failed = dashboard.get(LETTER_PDF)
 
     assert failed.status_code == 503
     assert failed.text == "The PDF could not be built: Chromium did not start"
@@ -343,21 +345,21 @@ def test_without_a_printer_the_page_says_so_and_a_letter_is_asked_for_accepted_a
     ask_for_a_first_version(dashboard)
     model.answers.append(ANSWER)
     fetch_next_answer(dashboard)
-    accepted = accept(dashboard, dashboard.get(PAGE).text)
+    accepted = accept(dashboard)
 
     assert letter_path(data_dir).read_text(encoding="utf-8") == BODY + "\n"
-    assert pdf_on(accepted) is None
-    assert "No PDF can be built" in part(accepted, "letter")
+    why = "No PDF can be built: this service was started without a printer."
+    assert accepted["no_letter_printer"] == why
     # The Letter is still there to read.
-    assert "towing tanks are where I learned" in part(accepted, "letter")
+    assert accepted["letter"]["letter"] == BODY
 
     edited = save_by_hand(dashboard, BODY + "\n\nPS: I measure.")
 
     assert letter_path(data_dir).read_text(encoding="utf-8") == BODY + "\n\nPS: I measure.\n"
-    assert "No PDF can be built" in part(edited, "letter")
-    refused = dashboard.get(f"{PAGE}/letter.pdf")
+    assert edited["no_letter_printer"] == why
+    refused = dashboard.get(LETTER_PDF)
     assert refused.status_code == 503
-    assert "No PDF can be built" in refused.text
+    assert refused.text == why
 
 
 def test_with_a_printer_the_page_does_not_say_that_none_can_be_built(
@@ -365,7 +367,7 @@ def test_with_a_printer_the_page_does_not_say_that_none_can_be_built(
 ) -> None:
     write_application(FOLDER, RECORD)
 
-    assert "No PDF can be built" not in save_by_hand(dashboard, BODY)
+    assert save_by_hand(dashboard, BODY)["no_letter_printer"] is None
 
 
 @pytest.fixture

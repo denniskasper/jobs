@@ -21,7 +21,7 @@ from jobs.web.frontend import is_built
 
 # Deriving a Source config happens once per Source and is then frozen, so it gets a capable model
 # rather than a cheap one (decision 31).
-DEFAULT_MODEL = "claude-opus-5"
+DEFAULT_MODEL = "claude-opus-5-6"
 
 # Postings stay up for weeks, so once a day finds them well inside their Deadline and asks each
 # host for a few pages a day.

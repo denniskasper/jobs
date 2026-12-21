@@ -8,8 +8,8 @@ submits on its own.
 
 ## What you need
 
-- [Docker](https://docs.docker.com/get-docker/) with Compose, or Python 3.14 and git on macOS or
-  Linux.
+- [Docker](https://docs.docker.com/get-docker/) with Compose, or Python 3.14, Node 24 and
+  git on macOS or Linux.
 - A Claude subscription, for registering most Sources and for having a model write Letters.
   Everything else works without one; see [Without a model](#without-a-model).
 
@@ -36,12 +36,14 @@ push it yourself. The service runs as you, so the files are yours.
 python3.14 -m venv .venv
 .venv/bin/pip install -e .
 .venv/bin/playwright install --with-deps --only-shell chromium
+(cd frontend && npm ci && npm run build)
 DATA_DIR=data .venv/bin/python -m jobs
 ```
 
 The dashboard is at `http://127.0.0.1:8000`; `HOST` and `PORT` override that. The data lands in
 `data/` as above. The browser installed on the third line renders the Sources whose listing a
-script fills in and makes the PDF of a Letter; everything else runs without it.
+script fills in and makes the PDF of a Letter; everything else runs without it. The fourth builds
+the pages, and has to be run again after an update.
 
 ## Signing in to Claude
 

@@ -16,7 +16,9 @@ from conftest import (
     WriteApplication,
     do,
     fetch_next_answer,
+    hold_the_clock,
     look,
+    requests_for,
 )
 from test_letter_by_hand import BY_HAND, save_by_hand
 from test_letter_revision import (
@@ -198,21 +200,21 @@ def test_an_answer_shows_when_it_arrives_but_never_under_the_users_hands(
     page.goto(HERE)
     conversation = page.locator("#conversation")
     expect(conversation).to_contain_text(UNDER_WAY)
-    page.wait_for_load_state("networkidle")
-    asked: list[str] = []
-    page.on("request", lambda request: asked.append(request.url))
+    hold_the_clock(page)
+    asked = requests_for(page, PAGE)
     model.answers.append(ANSWER)
     fetch_next_answer(dashboard)
 
     # With a field focused a turn passes, and the page asks for nothing.
     page.get_by_label("Notes").fill("Mention the towing tank.")
-    page.clock.fast_forward(A_TURN)
+    page.clock.run_for(A_TURN)
     page.wait_for_timeout(100)
     assert asked == []
     expect(conversation).to_contain_text(UNDER_WAY)
 
     # Left alone, the next turn brings the answer.
     page.get_by_label("Notes").blur()
+    page.clock.resume()
     page.clock.fast_forward(A_TURN)
     expect(conversation).to_contain_text("Here is a first version.")
     expect(page.locator("#letter")).to_contain_text("towing tanks are where I learned")
@@ -220,12 +222,11 @@ def test_an_answer_shows_when_it_arrives_but_never_under_the_users_hands(
     expect(page.get_by_label("Notes")).to_have_value("Mention the towing tank.")
 
     # Nothing is under way any more, so no further turn asks.
-    page.wait_for_load_state("networkidle")
-    asked.clear()
+    brought = len(asked)
     page.clock.fast_forward(A_TURN)
     page.clock.fast_forward(A_TURN)
     page.wait_for_timeout(100)
-    assert asked == []
+    assert len(asked) == brought
 
 
 def test_an_answer_does_not_arrive_under_an_open_box(
@@ -236,6 +237,7 @@ def test_an_answer_does_not_arrive_under_an_open_box(
     page.goto(HERE)
     conversation = page.locator("#conversation")
     expect(conversation).to_contain_text(UNDER_WAY)
+    hold_the_clock(page)
     model.answers.append(ANSWER)
     fetch_next_answer(dashboard)
 
@@ -243,13 +245,14 @@ def test_an_answer_does_not_arrive_under_an_open_box(
     page.get_by_text("Edit by hand").click()
     page.get_by_label("The body, as Markdown").fill(BY_HAND)
     page.get_by_label("The body, as Markdown").blur()
-    page.clock.fast_forward(A_TURN)
+    page.clock.run_for(A_TURN)
     page.wait_for_timeout(100)
     expect(page.get_by_label("The body, as Markdown")).to_have_value(BY_HAND)
     expect(conversation).to_contain_text(UNDER_WAY)
 
     # Closed again, the next turn brings the answer.
     page.get_by_text("Edit by hand").click()
+    page.clock.resume()
     page.clock.fast_forward(A_TURN)
     expect(conversation).to_contain_text("Here is a first version.")
 

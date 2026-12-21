@@ -103,7 +103,6 @@ function Application({ held, at }: PartProps) {
         <Jump to="conversation">Conversation</Jump>
       </nav>
       <div
-        data-wide
         className="grid grid-cols-[minmax(0,1fr)] gap-10 desk:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)] desk:gap-8 broad:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] broad:gap-10"
       >
         <div className="space-y-10">

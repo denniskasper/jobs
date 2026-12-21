@@ -52,7 +52,7 @@ function Deletion() {
     )
   }
   return (
-    <Page name={`Delete ${data.role}, ${data.company}`} heading={`Delete ${data.role}?`}>
+    <Page name={`Delete ${data.role}, ${data.company}`} heading={`Delete ${data.role}?`} record>
       <section aria-labelledby="danger-title" className="space-y-4 border-t-2 border-strike pt-4">
         <h2 id="danger-title" className="font-label text-name font-semibold text-strike">
           {data.role} at {data.company}

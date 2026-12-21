@@ -76,14 +76,21 @@ function Application({ held, at }: PartProps) {
 
   const submitted = held.submissions.length > 0 || held.submissions_problem !== null
   return (
-    <Page name={`${held.role}, ${held.company}`} heading={held.role} marked={unseen}>
-      <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span className="basis-full font-label text-name font-medium wide:basis-auto">
-          {held.company}
-        </span>
-        <Badge tone={STATUS[held.status].tone}>{STATUS[held.status].label}</Badge>
-        <span className="figures text-small text-ink-2">since {held.date}</span>
-      </p>
+    <Page
+      name={`${held.role}, ${held.company}`}
+      heading={held.role}
+      record
+      byline={
+        <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <span className="basis-full font-label text-name font-medium wide:basis-auto">
+            {held.company}
+          </span>
+          <Badge tone={STATUS[held.status].tone}>{STATUS[held.status].label}</Badge>
+          <span className="figures text-small text-ink-2">since {held.date}</span>
+        </p>
+      }
+      marked={unseen}
+    >
       <nav
         aria-label="On this page"
         className="sticky top-0 z-10 -mx-4 flex gap-5 overflow-x-auto border-b border-hair bg-ground px-4 [scrollbar-width:none] wide:mx-0 wide:px-0 desk:hidden"

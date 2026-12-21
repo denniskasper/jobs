@@ -53,6 +53,7 @@ function SourceView({ found }: { found: Found }) {
     <Page
       name={title}
       heading={title}
+      record
       actions={
         source && (
           <>

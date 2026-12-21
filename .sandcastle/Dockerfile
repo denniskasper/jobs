@@ -9,6 +9,12 @@ RUN apt-get update && apt-get install -y git curl jq \
   && apt-get update && apt-get install -y gh \
   && rm -rf /var/lib/apt/lists/*
 
+# Node, which builds the pages and runs their checks.
+COPY --from=node:24-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:24-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
 # The system libraries Chromium needs for the browser tests. Only the libraries: the browser
 # itself comes from the mounted Playwright cache, at the version the repository's virtualenv asks
 # for when the sandbox starts.

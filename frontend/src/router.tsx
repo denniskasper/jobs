@@ -68,8 +68,11 @@ const newApplication = createRoute({
     title,
     fields: { company, role, link, deadline, text },
   }),
-  // Filled in once for each address it is opened at, and from then on the user's.
+  // Filled in anew each time it is opened, and once: from then on the form is the user's.
+  gcTime: 0,
+  preload: false,
   staleTime: Number.POSITIVE_INFINITY,
+  remountDeps: ({ search }) => search,
   loader: async ({ deps: { title, fields } }) => {
     const nothing = { company: '', role: '', link: '', deadline: '', text: '', holder: null }
     const filled = await fillInApplication({ title, ...fields }).then(
@@ -182,5 +185,7 @@ declare module '@tanstack/react-router' {
   interface HistoryState {
     /** The text brought along to an Application whose Posting has none. */
     text?: string
+    /** Why what led to the first page was written and not committed. */
+    notCommitted?: string
   }
 }

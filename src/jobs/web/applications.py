@@ -91,6 +91,9 @@ _MEDIA_TYPES = {
 # An Application is addressed by its folder, which is its company's folder and its own in it.
 _ONE = "/applications/{company}/{name}"
 
+# A link checker or a download manager asks for a file's headers alone.
+_FILE = ["GET", "HEAD"]
+
 
 def router(service: Service) -> APIRouter:
     routes = APIRouter(tags=["applications"])
@@ -290,7 +293,7 @@ def router(service: Service) -> APIRouter:
     # The files are links a browser follows, not answers the client reads, so what is wrong with
     # one is said in plain text and none of them is in the schema.
 
-    @routes.get(_ONE + "/packet/{file}", include_in_schema=False)
+    @routes.api_route(_ONE + "/packet/{file}", methods=_FILE, include_in_schema=False)
     def packet_file(company: str, name: str, file: str) -> Response:
         try:
             path = packets.file_of(data_dir, f"{company}/{name}", file)
@@ -299,7 +302,7 @@ def router(service: Service) -> APIRouter:
         # Built anew under the same name whenever the Packet is built again.
         return _served(path, file, {"Cache-Control": "no-store"})
 
-    @routes.get(_ONE + "/sent/{number}/{file}", include_in_schema=False)
+    @routes.api_route(_ONE + "/sent/{number}/{file}", methods=_FILE, include_in_schema=False)
     def sent_file(company: str, name: str, number: int, file: str) -> Response:
         folder = f"{company}/{name}"
         try:
@@ -350,11 +353,11 @@ def router(service: Service) -> APIRouter:
         letters.edit(folder, edited.body)
         return shown(folder)
 
-    @routes.get(_ONE + "/letter.pdf", include_in_schema=False)
+    @routes.api_route(_ONE + "/letter.pdf", methods=_FILE, include_in_schema=False)
     def letter_pdf(company: str, name: str) -> Response:
         return pdf_of(f"{company}/{name}", of_revision=False)
 
-    @routes.get(_ONE + "/letter/revision.pdf", include_in_schema=False)
+    @routes.api_route(_ONE + "/letter/revision.pdf", methods=_FILE, include_in_schema=False)
     def revision_pdf(company: str, name: str) -> Response:
         return pdf_of(f"{company}/{name}", of_revision=True)
 

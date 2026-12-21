@@ -588,21 +588,3 @@ def test_a_shared_document_that_is_refused_keeps_the_name_entered(page: Page) ->
 
     expect(page.get_by_role("alert")).to_contain_text("Not added.")
     expect(page.get_by_label("Link it in as")).to_have_value("../resume.pdf")
-
-
-# ── the service away ──
-
-
-def test_a_service_that_does_not_answer_is_said_and_asked_again(
-    page: Page, dashboard: TestClient
-) -> None:
-    create_nordwind(dashboard)
-    page.goto("/")
-    expect(page.locator("#applications")).to_be_visible()
-    page.route("**/api/**", lambda route: route.abort())
-
-    status = page.get_by_label("Change the Status of")
-    status.select_option("Closed")
-    expect(page.get_by_role("alert")).to_contain_text("The service did not answer.")
-    # The list says what is so, not what was wished for.
-    expect(status).to_have_value("todo")

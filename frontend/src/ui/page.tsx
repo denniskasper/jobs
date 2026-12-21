@@ -1,7 +1,10 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, createContext, use } from 'react'
 
 import { classes } from './classes'
 import { usePageTitle } from '../lib/title'
+
+/** That what is on the page may be out of date, where it is. */
+export const OutOfDate = createContext<ReactNode>(null)
 
 interface Props {
   /** What the tab is called, without the app's own name. None for the first page. */
@@ -24,7 +27,10 @@ export function Page({ name, heading, actions, marked = false, children }: Props
         </h1>
         {actions && <div className="flex flex-wrap gap-2.5">{actions}</div>}
       </div>
-      <div className="space-y-6">{children}</div>
+      <div className="space-y-6">
+        {use(OutOfDate)}
+        {children}
+      </div>
     </main>
   )
 }

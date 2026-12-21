@@ -3,16 +3,16 @@ import { type FormEvent, useState } from 'react'
 import {
   type HeldDocument,
   addHeldDocument,
-  getApplicationQueryKey,
   moveHeldDocument,
   removeHeldDocument,
   uploadHeldDocument,
 } from '../../api/generated'
-import { useChange } from '../../lib/query'
 import { kilobytes } from '../../lib/words'
 import { Button } from '../../ui/button'
 import { Input, Select } from '../../ui/field'
-import { Alert, Note, Refused } from '../../ui/note'
+import { Alert, Note } from '../../ui/note'
+import { Refused } from '../../ui/refusal'
+import { useApplicationChange } from './change'
 import { Part, type PartProps } from './page'
 
 export function Documents({ held, at }: PartProps) {
@@ -24,17 +24,19 @@ export function Documents({ held, at }: PartProps) {
           <strong>Its Documents could not be read.</strong> {documents_problem}. Fix application.yaml
           by hand and reload.
         </Alert>
+        <Refused />
       </Part>
     )
   }
   return (
     <Part id="documents" title="Documents">
       <HeldDocuments held={held} at={at} />
+      <Refused />
+      {documents.length === 0 && <Note>This Application holds no Documents.</Note>}
       {sent ? (
         <Note>This Application was sent, so its Documents stay as they are.</Note>
       ) : (
         <>
-          {documents.length === 0 && <Note>This Application holds no Documents.</Note>}
           {to_add.length > 0 && <AddShared held={held} at={at} />}
           <Upload held={held} at={at} />
         </>
@@ -45,26 +47,24 @@ export function Documents({ held, at }: PartProps) {
 
 /** What the Application sends, in order, each with what can be done to it. */
 function HeldDocuments({ held: { documents, sent }, at }: PartProps) {
-  const page = getApplicationQueryKey(at.company, at.name)
-  const removing = useChange(
+  const removing = useApplicationChange(
+    at,
     (document: string) => removeHeldDocument(at.company, at.name, { name: document }),
-    { page },
+    { what: 'Not removed.' },
   )
-  const moving = useChange(
+  const moving = useApplicationChange(
+    at,
     (move: { name: string; up: boolean }) => moveHeldDocument(at.company, at.name, move),
-    { page },
+    { what: 'Not moved.' },
   )
   const changing = removing.isPending || moving.isPending
 
   function move(document: string, up: boolean) {
-    removing.reset()
     moving.mutate({ name: document, up })
   }
 
   return (
     <>
-      <Refused what="Not removed." why={removing.error} />
-      <Refused what="Not moved." why={moving.error} />
       {documents.length > 0 && (
         <ol className="list-decimal pl-5 marker:text-small marker:text-ink-3">
           {documents.map((document, place) => (
@@ -97,10 +97,7 @@ function HeldDocuments({ held: { documents, sent }, at }: PartProps) {
                     look="small"
                     aria-label={`Remove ${document.name}`}
                     disabled={changing}
-                    onClick={() => {
-                      moving.reset()
-                      removing.mutate(document.name)
-                    }}
+                    onClick={() => removing.mutate(document.name)}
                   >
                     Remove
                   </Button>
@@ -133,8 +130,8 @@ function AddShared({ held: { to_add }, at }: PartProps) {
   const [chosen, setChosen] = useState('')
   // What was chosen is no longer to be added once it has been.
   const name = to_add.includes(chosen) ? chosen : (to_add[0] ?? '')
-  const adding = useChange(() => addHeldDocument(at.company, at.name, { name }), {
-    page: getApplicationQueryKey(at.company, at.name),
+  const adding = useApplicationChange(at, () => addHeldDocument(at.company, at.name, { name }), {
+    what: 'Not added.',
   })
 
   function submit(event: FormEvent) {
@@ -144,7 +141,6 @@ function AddShared({ held: { to_add }, at }: PartProps) {
 
   return (
     <form onSubmit={submit} className="space-y-3 pt-2">
-      <Refused what="Not added." why={adding.error} />
       <Select
         id="shared-name"
         label="A shared Document"
@@ -163,9 +159,11 @@ function AddShared({ held: { to_add }, at }: PartProps) {
 }
 
 function Upload({ at }: PartProps) {
-  const uploading = useChange((file: File) => uploadHeldDocument(at.company, at.name, { file }), {
-    page: getApplicationQueryKey(at.company, at.name),
-  })
+  const uploading = useApplicationChange(
+    at,
+    (file: File) => uploadHeldDocument(at.company, at.name, { file }),
+    { what: 'Not added.' },
+  )
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -175,7 +173,6 @@ function Upload({ at }: PartProps) {
 
   return (
     <form onSubmit={submit} className="space-y-3 pt-2">
-      <Refused what="Not added." why={uploading.error} />
       <Input
         id="own-file"
         name="file"

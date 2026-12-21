@@ -1,7 +1,8 @@
-import { Link, getRouteApi } from '@tanstack/react-router'
+import { Link, getRouteApi, useLocation } from '@tanstack/react-router'
 
 import {
   type ApplicationRow,
+  type Dashboard,
   Status,
   type Status as StatusOf,
   getApplicationsQueryKey,
@@ -13,64 +14,83 @@ import { useChange } from '../lib/query'
 import { Mark, STATUS } from '../ui/badge'
 import { ButtonLink } from '../ui/button'
 import { classes } from '../ui/classes'
-import { Note, Refused, Status as Said, Unreadables } from '../ui/note'
+import { Note, Status as Said, Unreadables } from '../ui/note'
 import { Page } from '../ui/page'
+import { Refused, Refusing } from '../ui/refusal'
 import { Loaded } from './loaded'
 import { Timeline } from './timeline'
 
 const route = getRouteApi('/')
 
 export function DashboardPage() {
+  const asked = useApplications()
+  // One that was created or deleted and not committed leads here, where what became of it is seen.
+  const notCommitted = useLocation({ select: ({ state }) => state.notCommitted })
+  return (
+    <Loaded asked={asked} heading="Applications">
+      {(dashboard) => (
+        <Refusing initial={notCommitted ? { what: 'Not done.', why: notCommitted } : null}>
+          <Applications dashboard={dashboard} />
+        </Refusing>
+      )}
+    </Loaded>
+  )
+}
+
+function Applications({ dashboard }: { dashboard: Dashboard }) {
+  const { applications, problems, timeline } = dashboard
   const { deleted, at } = route.useSearch()
+  const navigate = route.useNavigate()
   const change = useChange(
     ({ folder, status }: { folder: string; status: StatusOf }) => {
       const { company, name } = inFolder(folder)
       return setStatus(company, name, { status })
     },
-    { page: getApplicationsQueryKey() },
+    {
+      page: getApplicationsQueryKey(),
+      onDone: () => {
+        // What was said of a Deletion is said once.
+        if (deleted) void navigate({ search: {}, replace: true, resetScroll: false })
+      },
+    },
   )
-  const asked = useApplications()
   return (
-    <Loaded asked={asked} heading="Applications">
-      {({ applications, problems, timeline }) => (
-        <Page
-          heading={applications.length > 0 ? timeline.headline : 'Applications'}
-          actions={<ButtonLink to="/applications/new">New Application</ButtonLink>}
-        >
-          <Refused why={change.error} />
-          {deleted && (
-            <Said>
-              Deleted {deleted}
-              {at && ` at ${at}`}.
-            </Said>
-          )}
-          <Unreadables
-            files={problems}
-            one="Application record"
-            several="Application records"
-            remedy="Fix the file by hand and reload."
-          />
-          {applications.length === 0 ? (
-            <Note>No Applications yet.</Note>
-          ) : (
-            <>
-              <p className="max-w-[62ch] text-letter text-ink-2">{timeline.summary}</p>
-              <Timeline timeline={timeline} applications={applications} />
-              <ul id="applications" className="border-t border-hair">
-                {applications.map((application) => (
-                  <Row
-                    key={application.folder}
-                    application={application}
-                    changing={change.isPending && change.variables.folder === application.folder}
-                    onChange={(status) => change.mutate({ folder: application.folder, status })}
-                  />
-                ))}
-              </ul>
-            </>
-          )}
-        </Page>
+    <Page
+      heading={applications.length > 0 ? timeline.headline : 'Applications'}
+      actions={<ButtonLink to="/applications/new">New Application</ButtonLink>}
+    >
+      <Refused />
+      {deleted && (
+        <Said>
+          Deleted {deleted}
+          {at && ` at ${at}`}.
+        </Said>
       )}
-    </Loaded>
+      <Unreadables
+        files={problems}
+        one="Application record"
+        several="Application records"
+        remedy="Fix the file by hand and reload."
+      />
+      {applications.length === 0 ? (
+        <Note>No Applications yet.</Note>
+      ) : (
+        <>
+          <p className="max-w-[62ch] text-letter text-ink-2">{timeline.summary}</p>
+          <Timeline timeline={timeline} applications={applications} />
+          <ul id="applications" className="border-t border-hair">
+            {applications.map((application) => (
+              <Row
+                key={application.folder}
+                application={application}
+                changing={change.isPending && change.variables.folder === application.folder}
+                onChange={(status) => change.mutate({ folder: application.folder, status })}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </Page>
   )
 }
 

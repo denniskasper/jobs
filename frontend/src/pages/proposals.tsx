@@ -16,8 +16,9 @@ import { useChange } from '../lib/query'
 import { minute } from '../lib/words'
 import { Button, ButtonLink } from '../ui/button'
 import { Facts } from '../ui/facts'
-import { Note, Refused, Unreadables } from '../ui/note'
+import { Note, Unreadables } from '../ui/note'
 import { Page } from '../ui/page'
+import { Refused, Refusing } from '../ui/refusal'
 import { Loaded } from './loaded'
 
 /** The list as it was shown, which is another thing than the list looked at. */
@@ -48,12 +49,16 @@ export function ProposalsPage() {
   })
   return (
     <Loaded asked={asked} heading="Proposals">
-      {({ listing, refused }) => <ProposalList listing={listing} notShown={refused} />}
+      {({ listing, refused }) => (
+        <Refusing initial={refused && { what: 'Not done.', why: refused.message }}>
+          <ProposalList listing={listing} />
+        </Refusing>
+      )}
     </Loaded>
   )
 }
 
-function ProposalList({ listing, notShown }: { listing: Listing; notShown: NotDone | null }) {
+function ProposalList({ listing }: { listing: Listing }) {
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
   const client = useQueryClient()
   const take = (after: Listing) =>
@@ -75,7 +80,6 @@ function ProposalList({ listing, notShown }: { listing: Listing; notShown: NotDo
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    dismissing.reset()
     pursuing.mutate({ postings: chosen })
   }
 
@@ -89,7 +93,7 @@ function ProposalList({ listing, notShown }: { listing: Listing; notShown: NotDo
         </ButtonLink>
       }
     >
-      <Refused why={pursuing.error ?? dismissing.error ?? notShown} />
+      <Refused />
       <ProposalProblems listing={listing} />
       {listing.proposals.length === 0 ? (
         <Note>Nothing is proposed.</Note>
@@ -103,10 +107,7 @@ function ProposalList({ listing, notShown }: { listing: Listing; notShown: NotDo
                 ticked={ticked.has(keyOf(proposal))}
                 onTick={(on) => tick(keyOf(proposal), on)}
                 dismissing={dismissing.isPending && dismissing.variables === proposal}
-                onDismiss={() => {
-                  pursuing.reset()
-                  dismissing.mutate(proposal)
-                }}
+                onDismiss={() => dismissing.mutate(proposal)}
               />
             ))}
           </ul>

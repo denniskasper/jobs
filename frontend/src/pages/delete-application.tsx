@@ -3,28 +3,46 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { deleteApplication, useDeletion } from '../api/generated'
 import { useChange } from '../lib/query'
 import { Button, ButtonLink } from '../ui/button'
-import { Note, Refused } from '../ui/note'
+import { Alert, Note } from '../ui/note'
 import { Page } from '../ui/page'
+import { Refused, Refusing, useReport } from '../ui/refusal'
 
 const route = getRouteApi('/applications/$company/$name/delete')
 
 /** What a Deletion takes along, before it does. */
 export function DeleteApplicationPage() {
+  return (
+    <Refusing>
+      <Deletion />
+    </Refusing>
+  )
+}
+
+function Deletion() {
   const { company, name } = route.useParams()
   const { data, error } = useDeletion(company, name)
   const navigate = useNavigate()
+  const report = useReport()
   const deleting = useChange(() => deleteApplication(company, name), {
     onDone: (deleted) =>
       void navigate({ to: '/', search: { deleted: deleted.role, at: deleted.company } }),
+    onRefused: (why) =>
+      // It is gone all the same.
+      why.written
+        ? void navigate({ to: '/', state: { notCommitted: why.message } })
+        : report({ what: 'Not done.', why: why.message }),
   })
   const back = { to: '/applications/$company/$name', params: { company, name } } as const
 
-  if (!data) {
+  // What could be deleted a moment ago may no longer be. One that never answered says nothing.
+  if (!data || (error && error.status !== 0)) {
     return (
       <Page name="Delete" heading="Delete this Application?">
         {error && (
           <>
-            <Refused why={error} />
+            <Alert>
+              <strong>Not done.</strong> {error.message}
+            </Alert>
             <ButtonLink look="quiet" {...back}>
               Back to the Application
             </ButtonLink>
@@ -39,7 +57,7 @@ export function DeleteApplicationPage() {
         <h2 id="danger-title" className="font-label text-name font-semibold text-strike">
           {data.role} at {data.company}
         </h2>
-        <Refused why={deleting.error} />
+        <Refused />
         {data.goes.length > 0 ? (
           <div>
             <Note>Its folder goes, and with it:</Note>

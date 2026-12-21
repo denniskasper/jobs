@@ -1,4 +1,3 @@
-import { useMutation } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useState } from 'react'
 
@@ -20,10 +19,10 @@ import { Badge, HEALTH } from '../ui/badge'
 import { Button } from '../ui/button'
 import { classes } from '../ui/classes'
 import { Textarea } from '../ui/field'
-import { Alert, Note, Refused, Status, Unreadables } from '../ui/note'
+import { Alert, Note, Status, Unreadables } from '../ui/note'
 import { Heading, Page } from '../ui/page'
+import { Refused } from '../ui/refusal'
 import { Loaded } from './loaded'
-import { Outward } from './proposals'
 
 const route = getRouteApi('/sources/$name')
 
@@ -31,8 +30,8 @@ export function SourcePage() {
   const { name } = route.useParams()
   const asked = useSource(name)
   return (
-    <Loaded asked={asked} heading={name}>
-      {(found) => <SourceView key={name} found={found} />}
+    <Loaded key={name} asked={asked} heading={name}>
+      {(found) => <SourceView found={found} />}
     </Loaded>
   )
 }
@@ -43,7 +42,7 @@ function SourceView({ found }: { found: Found }) {
   const polling = useChange(() => pollSource(name), { page })
   const enabling = useChange((enabled: boolean) => setSourceEnabled(name, { enabled }), { page })
   // Shown and not kept: nothing is written until the difference is accepted.
-  const deriving = useMutation({ mutationFn: () => rederiveSource(name) })
+  const deriving = useChange(() => rederiveSource(name))
   const accepting = useChange(
     ({ proposed, base }: RederivationAnswer) => acceptRederived(name, { proposed, base }),
     { page, onDone: () => deriving.reset() },
@@ -83,7 +82,7 @@ function SourceView({ found }: { found: Found }) {
       {deriving.isPending && (
         <Status>Exploring the site again. Nothing is written until you accept the difference.</Status>
       )}
-      <Refused why={polling.error ?? enabling.error ?? deriving.error ?? accepting.error} />
+      <Refused />
       {problem && (
         <Alert>
           <strong>This Source cannot be read.</strong> {problem}. Fix it below.
@@ -195,7 +194,9 @@ function Card({ found: { source, health, poll } }: { found: Found }) {
   return (
     <dl className="grid gap-x-10 gap-y-4 rounded-sheet border border-hair bg-sheet p-5 shadow-lift wide:grid-cols-2 wide:p-6">
       <Field name="URL">
-        <Outward to={source.url}>{source.url}</Outward>
+        <a href={source.url} rel="noreferrer">
+          {source.url}
+        </a>
       </Field>
       <Field name="Polling">
         {!source.enabled
@@ -247,7 +248,13 @@ function Posting({ posting }: { posting: KeptPostingRow }) {
       <div className="wrap-anywhere">
         <p className="font-label text-name font-semibold">{company}</p>
         <p>
-          <Outward to={url}>{role}</Outward>
+          {url ? (
+            <a href={url} rel="noreferrer">
+              {role}
+            </a>
+          ) : (
+            role
+          )}
         </p>
         {location && <p className="text-small text-ink-2">{location}</p>}
         {rejected && <Note>Removed by this Source's filter rules: {rejected}.</Note>}
@@ -279,7 +286,6 @@ function Config({ name, text }: { name: string; text: string }) {
 
   return (
     <form onSubmit={submit} className="space-y-4 pt-2">
-      <Refused why={saving.error} />
       <Textarea
         code
         id="text"

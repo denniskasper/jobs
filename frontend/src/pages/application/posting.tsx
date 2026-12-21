@@ -1,12 +1,13 @@
 import { type FormEvent, useState } from 'react'
 
-import { getApplicationQueryKey, givePostingText, saveApplication } from '../../api/generated'
-import { useChange } from '../../lib/query'
+import { givePostingText, saveApplication } from '../../api/generated'
 import { Button } from '../../ui/button'
 import { Facts } from '../../ui/facts'
 import { Textarea } from '../../ui/field'
-import { Alert, Note, Refused, Status } from '../../ui/note'
+import { Alert, Note, Status } from '../../ui/note'
 import { Outward } from '../proposals'
+import { Refused } from '../../ui/refusal'
+import { useApplicationChange } from './change'
 import { Part, type PartProps } from './page'
 
 interface Props extends PartProps {
@@ -68,6 +69,7 @@ export function Posting({ held, at, again, broughtAlong }: Props) {
           )}
         </>
       )}
+      <Refused />
       <WrittenDown held={held} at={at} />
     </Part>
   )
@@ -75,9 +77,7 @@ export function Posting({ held, at, again, broughtAlong }: Props) {
 
 function PostingText({ at, broughtAlong }: Pick<Props, 'at' | 'broughtAlong'>) {
   const [text, setText] = useState(broughtAlong)
-  const giving = useChange(() => givePostingText(at.company, at.name, { text }), {
-    page: getApplicationQueryKey(at.company, at.name),
-  })
+  const giving = useApplicationChange(at, () => givePostingText(at.company, at.name, { text }))
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -86,7 +86,6 @@ function PostingText({ at, broughtAlong }: Pick<Props, 'at' | 'broughtAlong'>) {
 
   return (
     <form onSubmit={submit} className="space-y-4 pt-2">
-      <Refused why={giving.error} />
       <Textarea
         id="posting-text"
         label="The Posting's text"
@@ -114,10 +113,11 @@ function PostingText({ at, broughtAlong }: Pick<Props, 'at' | 'broughtAlong'>) {
 function WrittenDown({ held, at }: PartProps) {
   // What is not being edited shows what is kept, also when that changes under the page.
   const [edited, setEdited] = useState<{ notes?: string; address?: string }>({})
-  const saving = useChange(
+  const saving = useApplicationChange(
+    at,
     () =>
       saveApplication(at.company, at.name, { notes: held.notes, address: held.address, ...edited }),
-    { page: getApplicationQueryKey(at.company, at.name), onDone: () => setEdited({}) },
+    { onDone: () => setEdited({}) },
   )
 
   function submit(event: FormEvent) {
@@ -127,7 +127,6 @@ function WrittenDown({ held, at }: PartProps) {
 
   return (
     <form onSubmit={submit} className="space-y-5 pt-2">
-      <Refused why={saving.error} />
       <Textarea
         id="notes"
         label="Notes"

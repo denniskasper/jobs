@@ -21,8 +21,9 @@ import { capitalised, counted, minute } from '../lib/words'
 import { Badge, HEALTH, REGISTRATION } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Input } from '../ui/field'
-import { Note, Refused, Status, Unreadables } from '../ui/note'
+import { Note, Status, Unreadables } from '../ui/note'
 import { Heading, Page } from '../ui/page'
+import { Refused, Refusing } from '../ui/refusal'
 import { Loaded } from './loaded'
 
 const route = getRouteApi('/sources')
@@ -63,7 +64,7 @@ function SourceList({ listing }: { listing: Listing }) {
       {polling.isPending && (
         <Status>Walking every enabled Source in turn. This can take a few minutes.</Status>
       )}
-      <Refused why={polling.error} />
+      <Refused />
       <Unreadables
         files={problems}
         one="Source file"
@@ -84,7 +85,9 @@ function SourceList({ listing }: { listing: Listing }) {
           ))}
         </ul>
       )}
-      <Register registrations={registrations} />
+      <Refusing>
+        <Register registrations={registrations} />
+      </Refusing>
     </Page>
   )
 }
@@ -168,6 +171,7 @@ function Register({ registrations }: { registrations: RegistrationAnswer[] }) {
   const [entered, setEntered] = useState({ url: '', label: '', rule: '', ...search })
   const registering = useChange(registerSource, {
     page: PAGE,
+    what: 'Not registered.',
     onDone: () => {
       setEntered({ url: '', label: '', rule: '' })
       void navigate({ search: {}, replace: true })
@@ -192,6 +196,7 @@ function Register({ registrations }: { registrations: RegistrationAnswer[] }) {
   return (
     <section aria-labelledby="register" className="max-w-[720px] space-y-5 pt-4">
       <Heading id="register">Register a Source</Heading>
+      <Refused />
       {registrations.length > 0 && (
         <ul id="registrations" className="border-t border-hair">
           {registrations.map((registration) => (
@@ -207,7 +212,6 @@ function Register({ registrations }: { registrations: RegistrationAnswer[] }) {
         </ul>
       )}
       <form onSubmit={submit} className="space-y-5">
-        <Refused what="Not registered." why={registering.error} />
         <Input label="URL" type="url" required placeholder="https://…" {...field('url')} />
         <Input label="Label, optional" {...field('label')} />
         <Input
@@ -270,7 +274,6 @@ function Registration({ registration, onTryAgain }: RegistrationProps) {
         </span>
       )}
       {to_be_cleared && <Note className="basis-full">{said}</Note>}
-      {clearing.error && <Refused why={clearing.error} />}
     </li>
   )
 }

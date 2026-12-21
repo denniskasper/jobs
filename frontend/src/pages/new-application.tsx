@@ -7,13 +7,24 @@ import { inFolder } from '../lib/folder'
 import { useChange } from '../lib/query'
 import { Button } from '../ui/button'
 import { Input, Textarea } from '../ui/field'
-import { Note, Refused } from '../ui/note'
+import { Note } from '../ui/note'
 import { Page } from '../ui/page'
+import { Refused, Refusing, useReport } from '../ui/refusal'
 
 const route = getRouteApi('/applications/new')
 
 export function NewApplicationPage() {
-  const { filledIn, notFilledIn } = route.useLoaderData()
+  const { notFilledIn } = route.useLoaderData()
+  return (
+    <Refusing initial={notFilledIn && { what: 'Not filled in.', why: notFilledIn.message }}>
+      <NewApplication />
+    </Refusing>
+  )
+}
+
+function NewApplication() {
+  const { filledIn } = route.useLoaderData()
+  const report = useReport()
   const { cut } = route.useSearch()
   const { data: shell } = useShell()
   const navigate = useNavigate()
@@ -26,6 +37,11 @@ export function NewApplicationPage() {
         search: created ? {} : { again: '1' },
         state: { text },
       }),
+    onRefused: (why) =>
+      // It is there all the same, so the form is done with.
+      why.written
+        ? void navigate({ to: '/', state: { notCommitted: why.message } })
+        : report({ what: 'Not done.', why: why.message }),
   })
 
   function field(name: 'company' | 'role' | 'link' | 'deadline' | 'text') {
@@ -46,7 +62,7 @@ export function NewApplicationPage() {
   return (
     <Page name="New Application" heading="New Application">
       <form onSubmit={submit} className="max-w-[720px] space-y-5">
-        <Refused why={creating.error ?? notFilledIn} />
+        <Refused />
         <Input label="Company" required {...field('company')} />
         <Input label="Role" required {...field('role')} />
         <Input

@@ -5,8 +5,9 @@ import { useChange } from '../lib/query'
 import { kilobytes } from '../lib/words'
 import { Button } from '../ui/button'
 import { Input } from '../ui/field'
-import { Alert, Note, Refused } from '../ui/note'
+import { Alert, Note } from '../ui/note'
 import { Heading, Page } from '../ui/page'
+import { Refused } from '../ui/refusal'
 import { Loaded } from './loaded'
 
 export function DocumentsPage() {
@@ -50,7 +51,7 @@ export function DocumentsPage() {
 
 function Add() {
   const [name, setName] = useState('')
-  const adding = useChange(addDocument, { page: getDocumentsQueryKey() })
+  const adding = useChange(addDocument, { page: getDocumentsQueryKey(), what: 'Not added.' })
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -70,7 +71,7 @@ function Add() {
   return (
     <form onSubmit={submit} className="max-w-[720px] space-y-5 pt-4">
       <Heading>Add a shared Document</Heading>
-      <Refused what="Not added." why={adding.error} />
+      <Refused />
       <Input label="File" id="file" name="file" type="file" required />
       <Input
         label="Link it in as, optional"

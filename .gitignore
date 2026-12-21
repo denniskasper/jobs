@@ -31,7 +31,7 @@ dist/
 coverage.xml
 htmlcov/
 
-# Node (md-to-pdf is shelled out, not imported)
+# Node: the pages in frontend/, and Sandcastle
 node_modules/
 
 # Headless browser caches

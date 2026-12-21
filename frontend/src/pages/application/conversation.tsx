@@ -1,24 +1,27 @@
 import type { FormEvent, RefObject } from 'react'
+import { flushSync } from 'react-dom'
 
 import {
   type MessageAnswer,
   sayAboutLetter,
   sendAgain,
 } from '../../api/generated'
+import { type Draft, NOTHING_SAID, parts, uncite, written } from '../../lib/quote'
 import { capitalised } from '../../lib/words'
 import { Button, Turning } from '../../ui/button'
 import { classes } from '../../ui/classes'
-import { Textarea } from '../../ui/field'
+import { Composer, Writable } from '../../ui/field'
 import { Alert, Note } from '../../ui/note'
 import { isAnswer } from './new-answers'
 import { Refused } from '../../ui/refusal'
 import { useApplicationChange } from './change'
 import { Part, type PartProps } from './page'
+import { Quote } from './quote'
 
 interface Writing {
   box: RefObject<HTMLTextAreaElement | null>
-  text: string
-  onChange: (text: string) => void
+  draft: Draft
+  onChange: (draft: Draft) => void
 }
 
 interface Props extends PartProps {
@@ -86,7 +89,17 @@ function Message({ message, isNew }: { message: MessageAnswer; isNew: boolean })
         {isNew && <span className="font-semibold text-accent">New</span>}
       </p>
       {html === null ? (
-        <p className="whitespace-pre-wrap wrap-anywhere">{text}</p>
+        <div className="space-y-1.5">
+          {parts(text).map((part, place) =>
+            part.quote ? (
+              <Quote key={place} passage={part.text} />
+            ) : (
+              <p key={place} className="whitespace-pre-wrap wrap-anywhere">
+                {part.text}
+              </p>
+            ),
+          )}
+        </div>
       ) : (
         <div
           data-citable
@@ -110,33 +123,67 @@ function SendAgain({ at }: PartProps) {
   )
 }
 
-function Say({ held, at, message: { box, text, onChange } }: PartProps & { message: Writing }) {
-  const sending = useApplicationChange(at, () => sayAboutLetter(at.company, at.name, { message: text }), {
-    onDone: () => onChange(''),
-  })
+function Say({ held, at, message: { box, draft, onChange } }: PartProps & { message: Writing }) {
+  const sending = useApplicationChange(
+    at,
+    () => sayAboutLetter(at.company, at.name, { message: written(draft) }),
+    { onDone: () => onChange(NOTHING_SAID) },
+  )
+  const { opening, passages } = draft
 
   function submit(event: FormEvent) {
     event.preventDefault()
     sending.mutate()
   }
 
+  function say(place: number, said: string) {
+    onChange({
+      opening,
+      passages: passages.map((each, at) => (at === place ? { ...each, said } : each)),
+    })
+  }
+
   return (
     <form onSubmit={submit} className="space-y-4 pt-2">
-      <Textarea
-        ref={box}
+      <Composer
         id="message"
         label="Message"
-        lines={4}
-        autoComplete="off"
-        required
-        value={text}
-        onChange={(event) => onChange(event.target.value)}
         note={
           held.letter.revision_waits
             ? 'What should be different about the Revision that waits. A body in the answer takes its place.'
             : 'What the Letter should say, or what should be different about it.'
         }
-      />
+      >
+        {opening !== null && (
+          <Writable
+            ref={passages.length === 0 ? box : undefined}
+            id="message"
+            required={passages.length === 0}
+            tall={passages.length === 0}
+            value={opening}
+            onChange={(event) => onChange({ opening: event.target.value, passages })}
+          />
+        )}
+        {passages.map(({ passage, said }, place) => (
+          <div key={place} className="space-y-1">
+            <Quote
+              passage={passage}
+              onRemove={() => {
+                flushSync(() => onChange(uncite(draft, place)))
+                box.current?.focus()
+              }}
+            />
+            <Writable
+              ref={place === passages.length - 1 ? box : undefined}
+              id={opening === null && place === 0 ? 'message' : undefined}
+              aria-label="About this passage"
+              placeholder="Add a comment, optional"
+              value={said}
+              onChange={(event) => say(place, event.target.value)}
+            />
+          </div>
+        ))}
+      </Composer>
       <Button type="submit" busy={sending.isPending && 'Sending…'}>
         Send
       </Button>

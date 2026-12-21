@@ -7,7 +7,7 @@ Every Application, Posting and person here is invented.
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 from starlette.testclient import TestClient
 
 from conftest import ScriptedModel, WriteApplication, fetch_next_answer
@@ -65,19 +65,24 @@ def reader(
     return page
 
 
+def quotes(page: Page) -> Locator:
+    """The passages quoted in the message that is being written."""
+    return page.locator("form", has=page.get_by_role("button", name="Send")).locator("blockquote")
+
+
 def test_text_selected_in_the_letter_the_posting_and_an_answer_is_quoted_into_the_message(
-    reader: Page,
+    reader: Page, dashboard: TestClient, model: ScriptedModel
 ) -> None:
     cite = reader.get_by_role("button", name="Cite")
-    message = reader.get_by_label("Message")
+    said = reader.get_by_label("About this passage")
     expect(cite).to_have_count(0)
 
     select(reader, "#letter [data-citable]", "learned to measure before I believe")
     cite.click()
 
-    expect(message).to_have_value("> learned to measure before I believe\n\n")
+    expect(quotes(reader)).to_have_text(["learned to measure before I believe"])
     # What is typed goes below the quote.
-    expect(message).to_be_focused()
+    expect(said).to_be_focused()
     expect(cite).to_have_count(0)
 
     reader.keyboard.type("Say it without believe.")
@@ -86,12 +91,69 @@ def test_text_selected_in_the_letter_the_posting_and_an_answer_is_quoted_into_th
     select(reader, "#conversation [data-citable]", "I left out the salary.")
     cite.click()
 
-    expect(message).to_have_value(
-        "> learned to measure before I believe\n\n"
-        "Say it without believe.\n\n"
-        "> keep their data in order\n\n"
-        "> I left out the salary.\n\n"
+    expect(quotes(reader)).to_have_text(
+        [
+            "learned to measure before I believe",
+            "keep their data in order",
+            "I left out the salary.",
+        ]
     )
+    expect(said.last).to_be_focused()
+    reader.keyboard.type("Good.")
+    reader.get_by_role("button", name="Send").click()
+
+    # It is sent as Markdown, and looks in the conversation as it did before.
+    expect(reader.locator("#conversation blockquote")).to_have_text(
+        [
+            "learned to measure before I believe",
+            "keep their data in order",
+            "I left out the salary.",
+        ]
+    )
+    expect(reader.locator("#conversation")).not_to_contain_text("> ")
+    conversation = reader.request.get(f"/api/applications/{FOLDER}").text()
+    assert (
+        "> learned to measure before I believe\\n\\n"
+        "Say it without believe.\\n\\n"
+        "> keep their data in order\\n\\n"
+        "> I left out the salary.\\n\\n"
+        "Good."
+    ) in conversation
+
+    model.answers.append(ANSWER)
+    fetch_next_answer(dashboard)
+    expect(reader.get_by_label("Message")).to_have_value("", timeout=15_000)
+    expect(quotes(reader)).to_have_count(0)
+
+
+def test_a_passage_goes_below_what_was_written_and_can_be_taken_out_again(reader: Page) -> None:
+    reader.get_by_label("Message").fill("Shorter, please.")
+    select(reader, "#posting", "keep their data in order")
+    reader.get_by_role("button", name="Cite").click()
+    reader.keyboard.type("Name this.")
+
+    expect(reader.get_by_label("Message")).to_have_value("Shorter, please.")
+    reader.get_by_role("button", name="Remove this passage").click()
+
+    expect(quotes(reader)).to_have_count(0)
+    expect(reader.get_by_label("Message")).to_have_value("Shorter, please.\n\nName this.")
+    expect(reader.get_by_label("Message")).to_be_focused()
+
+
+@pytest.mark.parametrize(
+    "paragraphs",
+    ["#letter [data-citable] p", "#posting [data-citable]", "#conversation [data-citable] p"],
+)
+def test_a_third_click_offers_the_whole_paragraph(reader: Page, paragraphs: str) -> None:
+    """The browser then selects up to where the next text begins, which for the last paragraph
+    is in another text."""
+    paragraph = reader.locator(paragraphs).last
+    text = paragraph.inner_text()
+
+    paragraph.click(click_count=3, position={"x": 20, "y": 8})
+    reader.get_by_role("button", name="Cite").click()
+
+    expect(quotes(reader)).to_have_text([text])
 
 
 def test_text_selected_elsewhere_or_across_parts_offers_nothing_to_cite(reader: Page) -> None:

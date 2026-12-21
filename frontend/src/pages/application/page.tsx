@@ -10,7 +10,7 @@ import {
   useApplication,
 } from '../../api/generated'
 import { useAskAgain } from '../../lib/ask-again'
-import { cited } from '../../lib/quote'
+import { NOTHING_SAID, cite } from '../../lib/quote'
 import { Badge, STATUS } from '../../ui/badge'
 import { ButtonLink } from '../../ui/button'
 import { Note } from '../../ui/note'
@@ -63,15 +63,13 @@ function Application({ held, at }: PartProps) {
 
   // The message lives here and not in its box, which goes while an answer is under way, and into
   // which a passage from anywhere on the page can be cited.
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(NOTHING_SAID)
   const box = useRef<HTMLTextAreaElement>(null)
   const canSay = !letter.read_only && !letter.problem && !letter.under_way
 
-  function cite(passage: string) {
-    const after = cited(message, passage)
-    flushSync(() => setMessage(after))
+  function quote(passage: string) {
+    flushSync(() => setMessage(cite(message, passage)))
     box.current?.focus()
-    box.current?.setSelectionRange(after.length, after.length)
   }
 
   const submitted = held.submissions.length > 0 || held.submissions_problem !== null
@@ -121,11 +119,11 @@ function Application({ held, at }: PartProps) {
           held={held}
           at={at}
           newSince={since}
-          message={canSay ? { box, text: message, onChange: setMessage } : null}
+          message={canSay ? { box, draft: message, onChange: setMessage } : null}
         />
       </div>
       <DangerZone held={held} at={at} />
-      {canSay && <Cite onCite={cite} />}
+      {canSay && <Cite onCite={quote} />}
     </Page>
   )
 }

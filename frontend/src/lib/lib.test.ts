@@ -2,18 +2,40 @@ import { expect, test } from 'vitest'
 
 import { bookmarkButton } from './bookmark'
 import { fileOf, inFolder } from './folder'
-import { cited } from './quote'
+import { NOTHING_SAID, cite, parts, uncite, written } from './quote'
 import { textIn } from './search'
 import { capitalised, counted, day, kilobytes, minute } from './words'
 
-test('a passage is quoted line by line, with room to type under it', () => {
-  expect(cited('', ' One line.\r\n\r\n  Another. ')).toBe('> One line.\n>\n> Another.\n\n')
+test('a message is sent as what it says, with each passage quoted line by line above it', () => {
+  const draft = cite({ opening: 'Shorter. ', passages: [] }, ' One line.\r\n\r\n  Another. ')
+  draft.passages[0]!.said = 'Join these.\n'
+
+  expect(written(cite(draft, 'x'))).toBe(
+    'Shorter.\n\n> One line.\n>\n> Another.\n\nJoin these.\n\n> x',
+  )
+  expect(written(cite(NOTHING_SAID, 'x'))).toBe('> x')
 })
 
-test('a passage goes below what the message holds, a blank line apart', () => {
-  expect(cited('Shorter', 'x')).toBe('Shorter\n\n> x\n\n')
-  expect(cited('Shorter\n', 'x')).toBe('Shorter\n\n> x\n\n')
-  expect(cited('Shorter\n\n', 'x')).toBe('Shorter\n\n> x\n\n')
+test('a passage taken out leaves what was said about it', () => {
+  const draft = {
+    opening: null,
+    passages: [
+      { passage: 'one', said: 'First.' },
+      { passage: 'two', said: 'Second.' },
+    ],
+  }
+
+  expect(written(uncite(draft, 1))).toBe('> one\n\nFirst.\n\nSecond.')
+  expect(written(uncite(draft, 0))).toBe('First.\n\n> two\n\nSecond.')
+  expect(uncite(cite(NOTHING_SAID, 'x'), 0)).toEqual(NOTHING_SAID)
+})
+
+test('a message that was sent is told apart into what it quotes and what it says', () => {
+  expect(parts('Shorter.\n\n> One line.\n>\n> Another.\n\nJoin these.\n\nPlease.')).toEqual([
+    { quote: false, text: 'Shorter.' },
+    { quote: true, text: 'One line.\n\nAnother.' },
+    { quote: false, text: 'Join these.\n\nPlease.' },
+  ])
 })
 
 test('the bookmark button is one line, and survives the decoding a browser does', () => {

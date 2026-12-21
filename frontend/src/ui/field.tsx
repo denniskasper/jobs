@@ -75,6 +75,39 @@ export function Textarea({ label, note, id, lines, code, className, ...rest }: T
   )
 }
 
+/** A box that is written in and holds other things beside, which looks like one field. `id` is that
+ * of the first place in it to write in. */
+export function Composer({ id, label, note, children }: About & { id: string; children: ReactNode }) {
+  return (
+    <Labelled id={id} label={label} note={note}>
+      <div className="space-y-2 rounded-control border border-ink-3/60 bg-sheet p-2 transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/15">
+        {children}
+      </div>
+    </Labelled>
+  )
+}
+
+interface WritableProps extends ComponentProps<'textarea'> {
+  value: string
+  /** The one place to write in, which shows there is room. */
+  tall?: boolean
+}
+
+/** A place to write in, inside a Composer. It grows with what it holds. */
+export function Writable({ tall, ...rest }: WritableProps) {
+  return (
+    <textarea
+      autoComplete="off"
+      rows={rest.value.split('\n').length}
+      {...rest}
+      className={classes(
+        'block field-sizing-content w-full resize-none bg-transparent px-1 py-1 text-body text-ink placeholder:text-ink-3 focus:outline-none wide:text-small',
+        tall ? 'min-h-24' : 'min-h-9',
+      )}
+    />
+  )
+}
+
 export function Select({ label, note, id, className, ...rest }: About & ComponentProps<'select'>) {
   const own = useId()
   return (

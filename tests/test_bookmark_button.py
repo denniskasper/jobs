@@ -7,12 +7,9 @@ Every page, title and Posting here is invented.
 
 from urllib.parse import unquote
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Dialog, Page, expect
 
 from test_bringing_in import LINK
-
-# The longest address the button opens, which the service still takes.
-ADDRESS_LIMIT = 8000
 
 TITLE = "Simulation Engineer at Nordwind Robotics | Stellenwerk"
 POSTING_PAGE = f"""\
@@ -85,20 +82,67 @@ def test_pressed_on_a_page_with_a_selection_it_opens_the_form_filled_in(page: Pa
     expect(page.get_by_label("The Posting's text")).to_have_value(
         "You build simulations of towing tanks."
     )
-    expect(page.get_by_text("was cut")).to_have_count(0)
 
 
-def test_a_selection_too_long_for_an_address_arrives_cut_and_the_form_says_so(page: Page) -> None:
-    long = "Sie messen, bevor Sie glauben — 🌊. " * 1000
+def test_a_selection_arrives_whole_and_as_it_was_however_long_it_is(page: Page) -> None:
+    # Several times what the service takes in the line of a request, with what an address escapes.
+    long = "100 % Sie & wir: 1+1=2 #text= %26 — 🌊.\n" * 1000
     button = on_the_posting(page)
-    page.evaluate("long => { document.querySelector('#more').textContent = long }", long)
+    page.evaluate(
+        """long => {
+            const more = document.querySelector('#more');
+            more.style.whiteSpace = 'pre-wrap';
+            more.textContent = long;
+        }""",
+        long,
+    )
     select(page, "#more")
 
     press(page, button)
 
-    expect(page.get_by_text("was cut")).to_be_visible()
-    arrived = page.get_by_label("The Posting's text").input_value()
-    assert 1000 < len(arrived) < len(long)
-    assert long.startswith(arrived)
-    assert len(page.url) <= ADDRESS_LIMIT
     expect(page.get_by_label("Link to the Posting")).to_have_value(LINK)
+    assert page.get_by_label("The Posting's text").input_value().strip() == long.strip()
+
+
+def test_pressed_with_nothing_selected_it_says_so_and_stays_on_the_posting(page: Page) -> None:
+    button = on_the_posting(page)
+    asked: list[str] = []
+
+    def cancel(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    page.once("dialog", cancel)
+    press(page, button)
+
+    expect(page.get_by_role("heading", name="Simulation Engineer")).to_be_visible()
+    assert len(asked) == 1
+    assert "No text is selected" in asked[0]
+    assert page.url == LINK
+
+
+def test_told_to_go_on_with_nothing_selected_it_opens_the_form_without_a_text(page: Page) -> None:
+    button = on_the_posting(page)
+    page.once("dialog", lambda dialog: dialog.accept())
+
+    press(page, button)
+
+    expect(page.get_by_label("Link to the Posting")).to_have_value(LINK)
+    expect(page.get_by_label("The Posting's text")).to_have_value("")
+
+
+def test_pressed_again_with_a_selection_it_brings_the_text_the_posting_lacks(page: Page) -> None:
+    button = on_the_posting(page)
+    page.once("dialog", lambda dialog: dialog.accept())
+    press(page, button)
+    page.get_by_role("button", name="Create").click()
+    expect(page.get_by_text("was brought in without its text")).to_be_visible()
+
+    page.goto(LINK)
+    select(page, "#description")
+    press(page, button)
+
+    expect(page.get_by_text("was already brought in")).to_be_visible()
+    expect(page.get_by_label("The Posting's text")).to_have_value(
+        "You build simulations of towing tanks."
+    )

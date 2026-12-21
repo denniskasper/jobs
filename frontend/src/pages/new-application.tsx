@@ -25,7 +25,6 @@ export function NewApplicationPage() {
 function NewApplication() {
   const { filledIn } = route.useLoaderData()
   const report = useReport()
-  const { cut } = route.useSearch()
   const { data: shell } = useShell()
   const navigate = useNavigate()
   const [entered, setEntered] = useState(filledIn)
@@ -76,10 +75,6 @@ function NewApplication() {
         <Textarea
           label="The Posting's text, optional"
           lines={10}
-          note={
-            cut !== undefined &&
-            'The selection was cut to fit in an address: what came after this is missing. Paste the rest if you want it kept.'
-          }
           {...field('text')}
         />
         <Note>
@@ -101,14 +96,15 @@ function BringIn() {
   const link = useCallback((here: HTMLAnchorElement | null) => {
     here?.setAttribute('href', bookmarkButton(`${location.origin}/applications/new`))
   }, [])
+  // A browser gives such a bookmark no icon and takes its name from the link, so the name has one.
   return (
     <Note className="border-t border-hair pt-5">
       Drag{' '}
       <a ref={link} id="bookmark" className="font-semibold text-accent underline">
-        Bring in
+        📥 Bring in
       </a>{' '}
-      to your bookmarks bar: pressed on a Posting's page, it opens this form with that page's title,
-      address and the text you selected.
+      to your bookmarks bar. On a Posting's page, select its text and press it: this form opens with
+      that page's title, address and the text you selected.
     </Note>
   )
 }

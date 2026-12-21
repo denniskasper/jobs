@@ -74,6 +74,7 @@ def test_the_sources_page_keeps_itself_up_to_date_but_not_under_the_users_hands(
     page.goto("/sources")
     going = page.locator("#registrations")
     expect(going).to_contain_text("next in line")
+    page.wait_for_load_state("networkidle")
     asked: list[str] = []
     page.on("request", lambda request: asked.append(request.url))
     # No model answers, so it ends refused.

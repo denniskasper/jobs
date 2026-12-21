@@ -17,6 +17,7 @@ from jobs.printing import ChromiumPrinter
 from jobs.registrations import on_a_daemon_thread
 from jobs.store import Origin, StoreNotUsable, bring_up_to_date
 from jobs.web import create_app
+from jobs.web.frontend import is_built
 
 # Deriving a Source config happens once per Source and is then frozen, so it gets a capable model
 # rather than a cheap one (decision 31).
@@ -25,6 +26,9 @@ DEFAULT_MODEL = "claude-opus-5"
 # Postings stay up for weeks, so once a day finds them well inside their Deadline and asks each
 # host for a few pages a day.
 DEFAULT_POLL_EVERY_HOURS = 24.0
+
+# Where `npm run build` leaves the single-page app in a checkout. The image keeps it elsewhere.
+DEFAULT_FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
 def main() -> None:
@@ -57,10 +61,21 @@ def main() -> None:
         runner=on_a_daemon_thread,
         # Set by the dev server, so its pages say they are not the deployed service's.
         development=os.environ.get("DEV") == "1",
+        frontend=_frontend(),
     )
     uvicorn.run(
         app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8000"))
     )
+
+
+def _frontend() -> Path | None:
+    """The built single-page app. Without one the service still answers its API, which is what
+    Vite's own server asks while the app is worked on."""
+    directory = Path(os.environ.get("FRONTEND_DIR") or DEFAULT_FRONTEND_DIR)
+    if is_built(directory):
+        return directory
+    print(f"jobs: no app was built into {directory}: only the API is served", file=sys.stderr)
+    return None
 
 
 def _schedule() -> Schedule | None:

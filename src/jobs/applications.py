@@ -68,7 +68,7 @@ class Channel(StrEnum):
 _CHANNEL_LABELS = {Channel.PORTAL: "Portal", Channel.EMAIL: "Email"}
 
 # What an Email can go to: something before an at sign and a domain after it.
-_EMAIL_ADDRESS = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
+_EMAIL_ADDRESS = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
 @dataclass(frozen=True)

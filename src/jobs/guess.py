@@ -27,7 +27,8 @@ _SHARED = re.compile(r"^Check out this job at (?P<company>.+?):?$", re.IGNORECAS
 
 # A link as a phone hands it over in the text, before or after everything else.
 _LEADING_LINK = re.compile(r"^\s*(https?://\S+)(?:\s+|$)")
-_TRAILING_LINK = re.compile(r"(?:^|\s+)(https?://\S+)\s*$")
+# One space in front is enough: matching them all takes ever longer on a long run of spaces.
+_TRAILING_LINK = re.compile(r"(?:^|\s)(https?://\S+)\s*$")
 
 # Parts of a host that name no site.
 _NOT_A_NAME = {"www", "jobs", "careers", "karriere", "de", "com", "org", "net", "io", "example"}

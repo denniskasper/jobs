@@ -3,6 +3,7 @@
 Every title, link, company and Posting here is invented.
 """
 
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -21,6 +22,7 @@ from conftest import (
     look,
     refused,
 )
+from jobs.guess import link_in
 from test_proposals import write_posting
 
 FOLDER = "nordwind-robotics/2026-09-18-simulation-engineer"
@@ -165,6 +167,17 @@ def test_a_link_in_the_text_stays_there_when_a_link_was_given(dashboard: TestCli
 
     assert page["link"] == "https://www.stellenwerk.example/jobs/12"
     assert page["text"] == f"{TEXT}\n{LINK}"
+
+
+def test_a_long_run_of_spaces_in_the_text_does_not_slow_the_form_down() -> None:
+    text = "Simulation Engineer" + " " * 50_000 + "Hamburg"
+
+    started = time.perf_counter()
+    link, left = link_in(text)
+
+    # Seconds, when the time grows with the square of the length.
+    assert time.perf_counter() - started < 1
+    assert (link, left) == ("", text)
 
 
 def test_a_link_in_the_middle_of_the_text_stays_there(dashboard: TestClient) -> None:

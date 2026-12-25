@@ -5,6 +5,7 @@ Every company, role, applicant, address and file here is invented.
 """
 
 import hashlib
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from conftest import (
     pdf_of,
     refused,
 )
+from jobs.applications import _EMAIL_ADDRESS
 from test_letter_revision import BODY, FOLDER, PAGE
 from test_packet import CERTIFICATE, build, ready, upload
 
@@ -159,6 +161,21 @@ def test_without_a_posting_there_is_no_url_and_where_has_to_be_said(
     assert why == "Say where it went: the portal's address, or the email address."
     assert record_of(ready)["status"] == "todo"
     assert committer.commits == []
+
+
+def test_an_email_address_may_have_several_dots_and_none_side_by_side() -> None:
+    assert _EMAIL_ADDRESS.fullmatch("@".join(["hr.desk", "mail.tuhh.example.org"]))
+    for domain in ("example", "example..org", ".example.org", "example.org."):
+        assert not _EMAIL_ADDRESS.fullmatch("@".join(["hr", domain]))
+
+
+def test_a_long_email_address_is_checked_quickly() -> None:
+    started = time.perf_counter()
+
+    assert not _EMAIL_ADDRESS.fullmatch("@".join(["hr", "a." * 25_000, ""]))
+
+    # Seconds, when the time grows with the square of the length.
+    assert time.perf_counter() - started < 1
 
 
 def test_an_email_has_to_go_to_an_address(dashboard: TestClient, ready: Path) -> None:

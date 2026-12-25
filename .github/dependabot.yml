@@ -1,0 +1,53 @@
+version: 2
+updates:
+  # One PR a month per ecosystem, and security fixes bundled the same way
+  - package-ecosystem: npm
+    directories:
+      - /frontend
+      - /.sandcastle
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      npm:
+        patterns: ['*']
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      pip:
+        patterns: ['*']
+      pip-security:
+        applies-to: security-updates
+        patterns: ['*']
+    ignore:
+      # The Dockerfile pins the same version, so the two have to move together by hand
+      - dependency-name: playwright
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      actions:
+        patterns: ['*']
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']

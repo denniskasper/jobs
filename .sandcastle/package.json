@@ -9,7 +9,7 @@
     "build-image": "docker build --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) -t sandcastle:jobs ."
   },
   "dependencies": {
-    "@ai-hero/sandcastle": "0.20.0"
+    "@ai-hero/sandcastle": "0.21.0"
   },
   "devDependencies": {
     "tsx": "^4.23.16",
